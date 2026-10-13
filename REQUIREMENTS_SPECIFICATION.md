@@ -224,9 +224,46 @@ class AdmissionResult:
 
 ---
 
-## 5. Pluggable Database Adapters
+## 5. Heavy Stream & Large-Batch Architectural Scaling
 
-### 5.1 Abstract Adapter Contract (`aegis.adapters.base`)
+### 5.1 Algorithmic Invariance Across Commit Sizes
+Aegis uses the **exact same dual-stage mathematical algorithm** (Morton spatial gating + in-memory prefix trie) for both small micro-batches ($N = 100$) and massive bulk loads ($N = 10,000,000$). However, the **execution pattern shifts from sequential point queries to vectorized set algebra**.
+
+### 5.2 Heavy Streams & Large Commits: Vectorized Pre-Aggregation
+When commit sizes scale into hundreds of thousands or millions of rows per batch, evaluating records sequentially introduces unnecessary interpreter overhead. Aegis employs **Vectorized In-Batch Pre-Aggregation**:
+
+1. **Cardinals vs. Rows:** In a bulk commit of $1,000,000$ records ($\Delta R$), the number of unique quasi-identifier combinations $U = |\pi_Q(\Delta R)|$ is typically orders of magnitude smaller than $N$ due to demographic clustering ($U \ll N$).
+2. **Vectorized Aggregation:** Using PyArrow / Polars kernel primitives, Aegis executes a vectorized `group_by(Q).count()` in milliseconds, producing equivalence class pairs $(t_i, c_{\text{batch}}(t_i))$.
+3. **The Intrinsic Satisfaction Short-Circuit:**
+   $$\text{If } c_{\text{batch}}(t_i) \ge k \implies c_{\text{hist}}(t_i) + c_{\text{batch}}(t_i) \ge k \quad \text{UNCONDITIONALLY}$$
+   Any group of records that already numbers $\ge k$ within the incoming batch itself **satisfies $k$-anonymity intrinsically**. These records **bypass the historical index entirely** and are pre-approved in $0\,\mu\text{s}$.
+4. **Boundary Probe Reduction:** Only tuples where $c_{\text{batch}}(t_i) < k$ probe the historical Spatial-Trie. For a 1,000,000-record batch, this reduces historical index queries from 1,000,000 individual row checks to only a few thousand boundary probes, keeping total batch gating latency under $50\text{ ms}$.
+
+### 5.3 Non-Streaming & Bulk Initial Ingestion
+For initial warehouse loading or nightly batch ETL (e.g. 50M historical records):
+* **Linear Bulk Construction (`bulk_load`):** Aegis constructs the prefix trie directly from sorted column dictionaries in $O(N)$ linear time without repetitive dynamic tree reallocations.
+* **Storage Independence:** The trie stores unique equivalence classes and their frequency counts, **not raw payload records**. In a corpus of 50M records, demographic zipfian distributions cap unique equivalence classes at a few hundred thousand entries, maintaining total RAM usage under $25\text{ MB}$.
+
+### 5.4 Distributed Scaling (Apache Spark, Ray, and Flink)
+For distributed clusters processing massive workloads across dozens of nodes:
+* **Broadcastable In-Memory Engine:** Because the compressed Aegis prefix trie is only $14\text{ MB}$, the entire engine is **read-only during evaluation** and can be broadcast across distributed workers:
+  ```python
+  # Apache Spark execution pattern
+  broadcast_gate = sc.broadcast(aegis_engine)
+  
+  def evaluate_partition(rows):
+      return broadcast_gate.value.evaluate_batch(rows)
+      
+  evaluated_df = input_df.mapPartitions(evaluate_partition)
+  ```
+* **Zero Worker Synchronization:** Each Spark/Ray executor evaluates its local partition in RAM without network shuffles, coordination locks, or remote catalog roundtrips.
+* **Driver-Level Commit:** Partition-level approved counts are aggregated at the driver during transaction finalization to atomically update the catalog state.
+
+---
+
+## 6. Pluggable Database Adapters
+
+### 6.1 Abstract Adapter Contract (`aegis.adapters.base`)
 ```python
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
@@ -261,7 +298,7 @@ class BaseDatabaseAdapter(ABC):
         pass
 ```
 
-### 5.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
+### 6.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
 * Connects via `duckdb` (either `:memory:` or a local `.duckdb` database file).
 * Uses zero-copy Arrow registration via `duckdb.arrow()`.
 * Automatically provisions two tables:
@@ -269,14 +306,14 @@ class BaseDatabaseAdapter(ABC):
   * Quarantine table: `${table_name}_quarantine` (stores record payload, rejection stage, observed count, timestamp).
 * Serves as the primary zero-dependency trial engine for automated test suites.
 
-### 5.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
+### 6.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
 * Uses `python-oracledb` in thin or thick mode.
 * Intercepts batch writes before SQL transmission:
   * Approved rows are committed via bulk `cursor.executemany("INSERT INTO ...")`.
   * Quarantined rows are written to an Oracle isolation table: `${table_name}_QUARANTINE`.
 * Enforces atomic transaction boundaries (rolls back production insert if an unhandled failure occurs).
 
-### 5.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
+### 6.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
 * Uses `deltalake` (Rust/Python engine).
 * Reads historical Parquet files and metadata from `_delta_log/`.
 * Writes approved micro-batches via `write_deltalake(..., mode="append")`.
@@ -284,9 +321,9 @@ class BaseDatabaseAdapter(ABC):
 
 ---
 
-## 6. Non-Functional & Operational Requirements
+## 7. Non-Functional & Operational Requirements
 
-### 6.1 Performance Benchmarks
+### 7.1 Performance Benchmarks
 * **Single-Core Throughput:** $\ge 120,000\text{ records/second}$.
 * **Latency Profile:**
   * Out-of-Domain Outliers (Stage 1 Spatial Knockout): $\le 0.05\,\mu\text{s}$.
@@ -294,15 +331,15 @@ class BaseDatabaseAdapter(ABC):
   * Singleton Trie Traps (Full Depth Traversal): $\le 4.00\,\mu\text{s}$.
 * **Zero Disk I/O:** 0.00 MB read from disk during real-time admission evaluation.
 
-### 6.2 Memory Budget
+### 7.2 Memory Budget
 * For a historical corpus of $1,000,000$ unique quasi-identifier combinations ($d = 5$), the compressed prefix trie must not exceed **25 MB RAM**.
 
-### 6.3 Thread-Safety & Concurrency
+### 7.3 Thread-Safety & Concurrency
 * The internal trie and spatial gate must support concurrent read lookups across worker threads using `threading.RLock` or atomic copy-on-write pointer swaps.
 
 ---
 
-## 7. Human-Engineered Code Standards
+## 8. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
@@ -319,7 +356,7 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 8. Automated Test Suite Specification
+## 9. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
