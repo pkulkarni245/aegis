@@ -1,0 +1,339 @@
+# Project Aegis: System Requirements Specification
+**Document Version:** 1.0.0  
+**Classification:** Engineering Design & Implementation Specification  
+**Target Repository:** `/home/pavan/aegis`  
+**Distribution:** Internal Engineering / Prototype Implementation  
+
+---
+
+## 1. Executive Summary & Product Overview
+
+### 1.1 Product Definition
+**Aegis** is a high-throughput, in-memory admission control engine for transactional databases and cloud lakehouses. It sits directly in the write path of data pipelines, evaluating incoming streaming micro-batches in real time to enforce strict statistical de-identification invariants ($k$-anonymity) prior to disk commit.
+
+### 1.2 The Problem Aegis Solves
+When enterprise data platforms ingest streaming micro-batches (e.g., patient records, financial transactions, or telematics telemetry), individual records frequently arrive as isolated demographic combinations with zero historical peers. 
+
+Committing an unmasked singleton row into persistent storage creates an immediate compliance and privacy breach under HIPAA Expert Determination and GDPR:
+* **Sweeney Voter-Roll Linkage:** In 1997, Latanya Sweeney demonstrated that 87% of the US population can be uniquely re-identified by a 3-attribute quasi-identifier tuple: `{5-digit ZIP, Gender, Date of Birth}`.
+* **Failure of Full Table Scans (FTS):** Verifying demographic rarity via database SQL queries (`SELECT COUNT(*) ... GROUP BY ...`) requires opening and scanning gigabytes of historical Parquet files or tablespaces, imposing multi-second latency ($>3,000\text{ ms}$) that blocks real-time write pipelines.
+* **Failure of Probabilistic Filters (Bloom Filters & HLL++):** Standard Bloom filters produce false positives on set membership ($FP \approx 1\%$), which invert into compliance false negatives ($FN > 0$)—falsely declaring an unseen singleton to be safe and committing cleartext data to disk. HyperLogLog sketches suffer from compounding inclusion-exclusion noise ($\sigma \approx 19,270$ records on 2.37M rows), completely swamping small compliance thresholds ($k = 5$).
+
+### 1.3 Core Engineering Mandates
+Aegis replaces both full table scans and probabilistic sketches with a deterministic, two-stage in-memory architecture:
+1. **Zero Compliance False Negatives ($FN = 0$):** No unsafe record ($c_{\text{hist}} + c_{\text{batch}} < k$) is ever admitted to storage.
+2. **Sub-Microsecond Latency:** Mean per-record evaluation latency $\le 4.0\,\mu\text{s}$ (over $800,000\times$ faster than disk queries).
+3. **Zero Disk I/O During Ingestion:** Gating decisions are computed entirely in RAM against catalog metadata and in-memory structures without reading stored data files.
+4. **Universal Database Extensibility:** An abstract adapter interface allowing Aegis to guard any underlying database engine (embedded engines like DuckDB, enterprise relational databases like Oracle and PostgreSQL, or cloud lakehouses like Delta Lake and Apache Iceberg).
+
+---
+
+## 2. Mathematical & Algorithmic Foundations
+
+### 2.1 The $k$-Anonymity Admission Invariant
+Let $Q = \{q_1, q_2, \dots, q_d\}$ be the set of monitored quasi-identifier attributes.
+Let $D_{\text{hist}}$ be the existing committed corpus in the database.
+For any incoming micro-batch $\Delta R = \{r_1, r_2, \dots, r_m\}$, let:
+* $c_{\text{hist}}(t) = |\{r \in D_{\text{hist}} : \pi_Q(r) = t\}|$ be the historical frequency of tuple $t$.
+* $c_{\text{batch}}(t) = |\{r \in \Delta R : \pi_Q(r) = t\}|$ be the within-batch frequency of tuple $t$.
+
+**The Core Invariant:**
+$$\forall r \in \Delta R, \quad c_{\text{hist}}(\pi_Q(r)) + c_{\text{batch}}(\pi_Q(r)) \ge k$$
+
+If the combined frequency is strictly less than $k$, the record violates $k$-anonymity and is quarantined.
+
+### 2.2 Dual-Stage Evaluation Pipeline
+
+```
+                              INCOMING MICRO-BATCH (ΔR)
+                                          │
+                                          ▼
+                      ┌───────────────────────────────────────┐
+                      │    STAGE 1: SPATIAL VOID GATE         │
+                      │    (Morton Space-Filling Curve)       │
+                      │                                       │
+                      │ • Linearize Q-IDs into 1D Morton code │
+                      │ • Binary search file bounds [z_min, z_max]
+                      └───────────────────┬───────────────────┘
+                                          │
+                      ┌───────────────────┴───────────────────┐
+                      │ Point lands in negative space         │ Point falls inside file span
+                      │ void gap (Theorem 3)                  │ or marginal bounds
+                      ▼                                       ▼
+            QUARANTINE IMMEDIATELY                ┌───────────────────────────────────┐
+            c_hist ≡ 0 mathematically proven      │  STAGE 2: ALGEBRAIC GROUND TRUTH  │
+            Latency: 0.04 μs | 0 bytes disk I/O   │   (Adaptive Radix Prefix Trie)    │
+                                                  │                                   │
+                                                  │ • O(d) depth pointer walk         │
+                                                  │ • Exact integer count retrieval   │
+                                                  └─────────────────┬─────────────────┘
+                                                                    │
+                                            ┌───────────────────────┴───────────────────────┐
+                                            │ c_hist + c_batch >= k                         │ c_hist + c_batch < k
+                                            ▼                                               ▼
+                                      ADMIT BATCH                                     QUARANTINE BATCH
+                                Commit to Database Engine                             Route to Isolation Log
+```
+
+#### Stage 1: Spatial Gating via Morton Space-Filling Curves
+* High-cardinality and numerical attributes are normalized to $B$-bit unsigned integers ($B = 16$).
+* The coordinate vector $\mathbf{x} = (x_1, \dots, x_d)$ is linearized into a 1D Morton code $z \in [0, 2^{Bd}-1]$ via bit-level interleaving:
+  $$z(\mathbf{x}) = \sum_{j=0}^{B-1} \sum_{i=1}^d \text{bit}_j(x_i) \cdot 2^{j \cdot d + (i - 1)}$$
+* Each historical data partition or file $f$ records its 1D bounding interval $I_f = [z_{\min}(f), z_{\max}(f)]$.
+* **Theorem 3 (Negative Space Soundness):** If an incoming candidate's Morton coordinate lands in a gap between all file intervals:
+  $$z(\pi_Q(r)) \notin \bigcup_{f} I_f \implies \forall f, \quad \pi_Q(r) \notin f \implies c_{\text{hist}}(\pi_Q(r)) \equiv 0$$
+  This proves unconditional zero frequency in $O(\log M)$ binary search time with **0 bytes disk I/O**.
+
+#### Stage 2: Algebraic Verification via In-Memory Prefix Trie
+* **Theorem 4 (The Cartesian Spoof):** In high dimensions ($d \ge 4$), 1D Morton intervals enclose over $99.999\%$ empty dead space. A candidate point with common marginals can land inside File #1's 1D span despite having zero matching records in multi-dimensional space.
+* **Stage 2 Resolution:** An in-memory, compressed Adaptive Radix Trie stores the exact set of non-zero quasi-identifier paths and their integer frequencies.
+* Nodes represent dimension values along path $q_1 \to q_2 \to \dots \to q_d$.
+* Leaf nodes store the exact frequency integer $c_{\text{hist}}$.
+* Traversal requires $O(d)$ steps (typically 4–7 pointer dereferences), retrieving exact ground truth in $0.08\,\mu\text{s}$ to $3.8\,\mu\text{s}$ in RAM.
+
+---
+
+## 3. System Architecture & Repository Layout
+
+The standalone codebase must be created in `/home/pavan/aegis` as a clean, idiomatic Python package named `aegis`:
+
+```
+aegis/
+├── pyproject.toml                  # Standard PEP 517 build configuration
+├── setup.py                        # Package setup
+├── README.md                       # Architecture & quickstart documentation
+├── LICENSE                         # Apache 2.0 or MIT License
+├── requirements.txt                # Production dependencies (pyarrow, numpy)
+├── requirements-dev.txt            # Development dependencies (pytest, mypy, flake8)
+│
+├── aegis/                          # Core Python package
+│   ├── __init__.py                 # Public API exports (AegisGate, AdmissionResult, etc.)
+│   ├── config.py                   # System configuration, constants, bit depths
+│   ├── exceptions.py               # Custom domain exceptions
+│   ├── models.py                   # Typed dataclasses (BatchResult, QuarantineRecord)
+│   │
+│   ├── core/                       # In-memory spatial & algebraic kernel
+│   │   ├── __init__.py
+│   │   ├── encoders.py             # Normalization, categorical binning, geo-hashing
+│   │   ├── morton.py               # Bit interleaving logic & interval binary search
+│   │   ├── spatial_gate.py         # Stage 1: Domain bounds & void gap pre-filter
+│   │   ├── prefix_trie.py          # Stage 2: Compressed Adaptive Radix Trie
+│   │   └── engine.py               # Orchestrator: HybridSpatialTrieEngine
+│   │
+│   ├── adapters/                   # Pluggable database & storage adapters
+│   │   ├── __init__.py
+│   │   ├── base.py                 # Abstract BaseDatabaseAdapter
+│   │   ├── duckdb_adapter.py       # In-process DuckDB engine integration
+│   │   ├── oracle_adapter.py       # Enterprise Oracle Database client wrapper
+│   │   ├── delta_adapter.py        # Delta Lake Parquet and _delta_log integration
+│   │   └── memory_adapter.py       # Pure Arrow/Python testing adapter
+│   │
+│   └── cli/                        # Human-readable terminal commands
+│       ├── __init__.py
+│       └── main.py                 # Commands: audit, benchmark, inspect
+│
+├── examples/                       # Executable reference implementations
+│   ├── duckdb_streaming_gate.py    # Zero-dependency local streaming demo
+│   ├── oracle_clinical_gate.py     # Enterprise Oracle EHR simulation
+│   └── deltalake_s3_gate.py        # Cloud object storage ingestion gate
+│
+└── tests/                          # Automated pytest suite
+    ├── conftest.py
+    ├── test_morton.py              # Bit interleaving and reverse decomposition tests
+    ├── test_prefix_trie.py         # Trie insertion, lookup, memory, thread-safety
+    ├── test_hybrid_engine.py       # Stage 1 + Stage 2 integrated pipeline tests
+    ├── test_duckdb_adapter.py      # End-to-end DuckDB commit & quarantine tests
+    ├── test_oracle_adapter.py      # Oracle adapter mock/real execution tests
+    └── test_drift_compliance.py    # Strict k-anonymity fuzzing and zero-slip verification
+```
+
+---
+
+## 4. Component Technical Specifications
+
+### 4.1 Data Models (`aegis.models`)
+All data exchange structures must be immutable, strongly typed dataclasses:
+
+```python
+from dataclasses import dataclass, field
+from typing import List, Dict, Any, Optional
+from enum import Enum
+
+class GateVerdict(str, Enum):
+    APPROVED = "APPROVED"
+    QUARANTINED = "QUARANTINED"
+    PARTIAL = "PARTIAL"
+
+@dataclass(frozen=True)
+class QuarantineRecord:
+    record_index: int
+    quasi_identifiers: Dict[str, Any]
+    observed_historical_count: int
+    batch_count: int
+    required_threshold: int
+    rejection_stage: str  # "SPATIAL_VOID_GATE" or "ALGEBRAIC_TRIE_TRAP"
+    rejection_reason: str
+    timestamp: float
+
+@dataclass
+class AdmissionResult:
+    total_records: int
+    admitted_count: int
+    quarantined_count: int
+    verdict: GateVerdict
+    latency_microseconds: float
+    quarantine_records: List[QuarantineRecord] = field(default_factory=list)
+```
+
+### 4.2 Domain Encoders (`aegis.core.encoders`)
+* **`DomainEncoder`**:
+  * Tracks global $[\min, \max]$ boundaries for numerical columns (e.g. `age`, `hours_worked`).
+  * Normalizes continuous values into $B$-bit unsigned integers ($B = 16$, values in $[0, 65535]$).
+  * Automatically maps discrete categoricals (e.g. `sex`, `education`) and high-cardinality codes (e.g. `zip_code`) to dense integer indices.
+  * Preserves metadata reverse mappings to produce human-readable quarantine diagnostic messages.
+
+### 4.3 Morton Space-Filling Curve Engine (`aegis.core.morton`)
+* Implements multi-dimensional bit interleaving for $d \in [2, 16]$ dimensions.
+* Employs standard bitwise manipulation routines (magic numbers / bit shifts) for nanosecond execution.
+* Maintains a sorted list of historical partition intervals $[(z_{\min, 1}, z_{\max, 1}), \dots, (z_{\min, M}, z_{\max, M})]$.
+* Provides an $O(\log M)$ binary search method `point_in_intervals(z: int) -> bool` using Python's `bisect` module.
+
+### 4.4 Compressed Prefix Trie (`aegis.core.prefix_trie`)
+* **`AdaptiveRadixTrie`**:
+  * Root node branches into level 1 ($q_1$), descending to level $d$ ($q_d$).
+  * Intermediate nodes use compact dictionaries or indexed arrays.
+  * Leaf nodes store the historical count integer $c_{\text{hist}}$.
+  * Core methods:
+    * `insert(tuple_key: Tuple[int, ...], count: int = 1) -> None`
+    * `lookup(tuple_key: Tuple[int, ...]) -> int`: Returns exact count or 0 if unreached.
+    * `batch_insert(entries: List[Tuple[Tuple[int, ...], int]]) -> None`: Bulk loading.
+    * `memory_footprint_bytes() -> int`: Reports RAM consumption.
+
+### 4.5 Orchestrator Engine (`aegis.core.engine`)
+* **`AegisEngine`**:
+  * Integrates the spatial gate and the prefix trie.
+  * `fit(schema_definition: Dict[str, str]) -> None`: Configures quasi-identifiers and domains.
+  * `index_historical_corpus(data: pa.Table) -> None`: Generates 1D spatial intervals and populates the prefix trie.
+  * `evaluate(batch: pa.Table) -> Tuple[pa.Table, List[QuarantineRecord]]`:
+    1. Aggregates identical records within the micro-batch to compute $c_{\text{batch}}$.
+    2. Runs Stage 1 spatial gate. Out-of-bounds candidates bypass the trie and are flagged as $c_{\text{hist}} = 0$ in $<0.05\,\mu\text{s}$.
+    3. Runs Stage 2 trie traversal on surviving candidates to retrieve $c_{\text{hist}}$.
+    4. Evaluates $c_{\text{hist}} + c_{\text{batch}} \ge k$.
+    5. Splits batch into approved rows (returned as an Arrow Table) and quarantined records.
+  * `commit_approved(approved_batch: pa.Table) -> None`: Updates in-memory trie state incrementally so subsequent streaming batches immediately reflect newly committed peers.
+
+---
+
+## 5. Pluggable Database Adapters
+
+### 5.1 Abstract Adapter Contract (`aegis.adapters.base`)
+```python
+from abc import ABC, abstractmethod
+from typing import List, Dict, Any, Optional
+import pyarrow as pa
+
+class BaseDatabaseAdapter(ABC):
+    """Abstract interface defining the contract for all storage integrations."""
+
+    def __init__(self, table_name: str, quasi_identifiers: List[str], k_threshold: int = 5):
+        self.table_name = table_name
+        self.quasi_identifiers = quasi_identifiers
+        self.k_threshold = k_threshold
+
+    @abstractmethod
+    def connect(self) -> None:
+        """Initializes database connection or verifies storage directory."""
+        pass
+
+    @abstractmethod
+    def fetch_historical_baseline(self) -> pa.Table:
+        """Retrieves historical committed records for initial in-memory indexing."""
+        pass
+
+    @abstractmethod
+    def write_approved_records(self, records: pa.Table) -> int:
+        """Writes approved records to the production database table."""
+        pass
+
+    @abstractmethod
+    def write_quarantine_records(self, quarantined_rows: List[Dict[str, Any]]) -> int:
+        """Routes rejected records to an isolated quarantine table or dead-letter queue."""
+        pass
+```
+
+### 5.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
+* Connects via `duckdb` (either `:memory:` or a local `.duckdb` database file).
+* Uses zero-copy Arrow registration via `duckdb.arrow()`.
+* Automatically provisions two tables:
+  * Production table: `${table_name}`
+  * Quarantine table: `${table_name}_quarantine` (stores record payload, rejection stage, observed count, timestamp).
+* Serves as the primary zero-dependency trial engine for automated test suites.
+
+### 5.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
+* Uses `python-oracledb` in thin or thick mode.
+* Intercepts batch writes before SQL transmission:
+  * Approved rows are committed via bulk `cursor.executemany("INSERT INTO ...")`.
+  * Quarantined rows are written to an Oracle isolation table: `${table_name}_QUARANTINE`.
+* Enforces atomic transaction boundaries (rolls back production insert if an unhandled failure occurs).
+
+### 5.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
+* Uses `deltalake` (Rust/Python engine).
+* Reads historical Parquet files and metadata from `_delta_log/`.
+* Writes approved micro-batches via `write_deltalake(..., mode="append")`.
+* Quarantined records are isolated in `${table_uri}/_quarantine/` as separate audit Parquet files.
+
+---
+
+## 6. Non-Functional & Operational Requirements
+
+### 6.1 Performance Benchmarks
+* **Single-Core Throughput:** $\ge 120,000\text{ records/second}$.
+* **Latency Profile:**
+  * Out-of-Domain Outliers (Stage 1 Spatial Knockout): $\le 0.05\,\mu\text{s}$.
+  * In-Domain Common Records (Stage 2 Trie Walk): $\le 0.10\,\mu\text{s}$.
+  * Singleton Trie Traps (Full Depth Traversal): $\le 4.00\,\mu\text{s}$.
+* **Zero Disk I/O:** 0.00 MB read from disk during real-time admission evaluation.
+
+### 6.2 Memory Budget
+* For a historical corpus of $1,000,000$ unique quasi-identifier combinations ($d = 5$), the compressed prefix trie must not exceed **25 MB RAM**.
+
+### 6.3 Thread-Safety & Concurrency
+* The internal trie and spatial gate must support concurrent read lookups across worker threads using `threading.RLock` or atomic copy-on-write pointer swaps.
+
+---
+
+## 7. Human-Engineered Code Standards
+
+All code generated for Aegis must adhere to senior-software-engineer production standards:
+
+1. **Zero AI Emojis & Icons:** Strictly NO robot emojis, sparkles, rocket ships, warning triangles, or decorative icons in code, logs, terminal outputs, or docstrings.
+2. **Professional UNIX Logging:** Use standard Python `logging` with structured timestamps:
+   ```
+   [INFO] 2026-10-13 15:30:00 - Evaluated batch of 1,000 records in 42.1 us. 0 violations.
+   [WARN] 2026-10-13 15:30:01 - Quarantined 1 record: singleton detected (observed_count=0, required=5).
+   ```
+3. **Clean Code Identifiers:** Use standard database and mathematical identifiers:
+   * `quasi_identifiers`, `qi_columns`, `morton_code`, `prefix_trie`, `leaf_count`, `batch_size`, `admitted_rows`, `quarantined_rows`.
+4. **Comprehensive Error Handling:** Explicit domain exceptions (`SingletonViolationError`, `BoundsDriftError`, `SchemaMismatchError`).
+5. **No AI Buzzwords:** Eliminate words like "holistic", "seamless", "delve", "revolutionary", "supercharge", "cutting-edge". Use precise systems terminology.
+
+---
+
+## 8. Automated Test Suite Specification
+
+The test suite must be implemented under `tests/` using `pytest`:
+
+1. **`test_morton.py`**:
+   * Verify bit interleaving and reverse coordinate reconstruction.
+   * Verify interval sorting and $O(\log M)$ binary search accuracy.
+2. **`test_prefix_trie.py`**:
+   * Verify deterministic count retrieval at leaf depth.
+   * Verify that non-existent paths return count 0 without raising key errors.
+   * Verify memory usage reporting accuracy.
+3. **`test_hybrid_engine.py`**:
+   * Test Stage 1 negative space void gap knockout (candidate outside file bounds rejected in $<0.05\,\mu\text{s}$).
+   * Test Stage 2 Cartesian spoof interception (empty coordinate falling inside 1D file interval is caught by Stage 2 trie).
+4. **`test_duckdb_adapter.py`**:
+   * End-to-end integration test: seed 55 baseline records, stream micro-batch with safe records and Margaret Holden outlier ($c=0$), verify safe records commit to `patients` and Margaret routes to `patients_quarantine`.
+5. **`test_drift_compliance.py`**:
+   * High-throughput fuzzing: generate 10,000 synthetic singletons across multi-dimensional space; assert that zero singletons are admitted ($FN = 0$ invariant).
