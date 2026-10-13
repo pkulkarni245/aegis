@@ -239,12 +239,29 @@ When commit sizes scale into hundreds of thousands or millions of rows per batch
    Any group of records that already numbers $\ge k$ within the incoming batch itself **satisfies $k$-anonymity intrinsically**. These records **bypass the historical index entirely** and are pre-approved in $0\,\mu\text{s}$.
 4. **Boundary Probe Reduction:** Only tuples where $c_{\text{batch}}(t_i) < k$ probe the historical Spatial-Trie. For a 1,000,000-record batch, this reduces historical index queries from 1,000,000 individual row checks to only a few thousand boundary probes, keeping total batch gating latency under $50\text{ ms}$.
 
-### 5.3 Non-Streaming & Bulk Initial Ingestion
+### 5.3 Dynamic Commit-Size Discrimination & Cost Model
+Aegis discriminates between small and large commits automatically using a **Batch Crossover Threshold ($\tau$, default $\tau = 1,000$ records)** derived from an empirical cost model:
+
+* **Cost of Sequential Point Execution:**
+  $$T_{\text{seq}}(N) = N \cdot t_{\text{point}} \approx N \times 0.10\,\mu\text{s}$$
+  For $N = 50$, $T_{\text{seq}} \approx 5.0\,\mu\text{s}$.
+* **Cost of Vectorized Pre-Aggregation:**
+  $$T_{\text{vec}}(N) = T_{\text{setup}} + T_{\text{hash\_agg}}(N) + U_{\text{boundary}} \cdot t_{\text{point}}$$
+  where $T_{\text{setup}} \approx 80\,\mu\text{s}$ (hash table provisioning in PyArrow/Polars) and $U_{\text{boundary}} \ll N$.
+
+**The Decision Rule:**
+1. **Micro-Batch Fast-Path ($N < \tau$):** When batch size is below the threshold, the fixed overhead of provisioning hash aggregation tables exceeds the cost of direct trie traversal. Aegis executes the **Sequential Fast-Path**, evaluating tuples directly in $<10\,\mu\text{s}$.
+2. **Vectorized Aggregation Path ($N \ge \tau$):** When batch size reaches or exceeds $\tau$, the cost of row-by-row Python iteration dominates. Aegis triggers the **Vectorized Aggregation Path**, collapsing identical tuples via SIMD kernels and short-circuiting intrinsically compliant clusters ($c_{\text{batch}} \ge k$).
+3. **Data Format Awareness:**
+   * If incoming records arrive as a native `pyarrow.Table` or `duckdb` Arrow stream, Aegis biases toward the vectorized path even at smaller sizes ($N \ge 250$), because columnar memory buffers are already allocated.
+   * If incoming records arrive as a Python list of dictionaries or single-row webhooks, Aegis routes directly to the sequential point fast-path to avoid conversion overhead.
+
+### 5.4 Non-Streaming & Bulk Initial Ingestion
 For initial warehouse loading or nightly batch ETL (e.g. 50M historical records):
 * **Linear Bulk Construction (`bulk_load`):** Aegis constructs the prefix trie directly from sorted column dictionaries in $O(N)$ linear time without repetitive dynamic tree reallocations.
 * **Storage Independence:** The trie stores unique equivalence classes and their frequency counts, **not raw payload records**. In a corpus of 50M records, demographic zipfian distributions cap unique equivalence classes at a few hundred thousand entries, maintaining total RAM usage under $25\text{ MB}$.
 
-### 5.4 Distributed Scaling (Apache Spark, Ray, and Flink)
+### 5.5 Distributed Scaling (Apache Spark, Ray, and Flink)
 For distributed clusters processing massive workloads across dozens of nodes:
 * **Broadcastable In-Memory Engine:** Because the compressed Aegis prefix trie is only $14\text{ MB}$, the entire engine is **read-only during evaluation** and can be broadcast across distributed workers:
   ```python
