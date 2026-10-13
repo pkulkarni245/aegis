@@ -1,5 +1,5 @@
 # Project Aegis: System Requirements Specification
-**Document Version:** 1.0.0  
+**Document Version:** 2.0.0  
 **Classification:** Engineering Design & Implementation Specification  
 **Target Repository:** `/home/pavan/aegis`  
 **Distribution:** Internal Engineering / Prototype Implementation  
@@ -9,7 +9,7 @@
 ## 1. Executive Summary & Product Overview
 
 ### 1.1 Product Definition
-**Aegis** is a high-throughput, in-memory admission control engine for transactional databases and cloud lakehouses. It sits directly in the write path of data pipelines, evaluating incoming streaming micro-batches in real time to enforce strict statistical de-identification invariants ($k$-anonymity) prior to disk commit.
+**Aegis** is a high-throughput, in-memory admission control engine for transactional databases and cloud lakehouses. Built with a core Rust engine and native Python bindings, Aegis sits directly in the write path of data pipelines, evaluating incoming streaming micro-batches and bulk ETL commits in real time to enforce strict statistical de-identification invariants ($k$-anonymity) prior to disk commit.
 
 ### 1.2 The Problem Aegis Solves
 When enterprise data platforms ingest streaming micro-batches (e.g., patient records, financial transactions, or telematics telemetry), individual records frequently arrive as isolated demographic combinations with zero historical peers. 
@@ -93,46 +93,57 @@ If the combined frequency is strictly less than $k$, the record violates $k$-ano
 
 ---
 
-## 3. System Architecture & Repository Layout
+## 3. High-Performance Language Architecture: Rust Core & PyO3 Bindings
 
-The standalone codebase must be created in `/home/pavan/aegis` as a clean, idiomatic Python package named `aegis`:
+To maximize throughput without compromising on systems integration, Aegis is built as a **Dual-Crate Cargo Workspace with Maturin**:
 
 ```
 aegis/
-├── pyproject.toml                  # Standard PEP 517 build configuration
-├── setup.py                        # Package setup
-├── README.md                       # Architecture & quickstart documentation
-├── LICENSE                         # Apache 2.0 or MIT License
-├── requirements.txt                # Production dependencies (pyarrow, numpy)
-├── requirements-dev.txt            # Development dependencies (pytest, mypy, flake8)
+├── Cargo.toml                      # Root Cargo workspace manifest
+├── pyproject.toml                  # Maturin / PEP 517 build configuration
+├── README.md
+├── LICENSE
+├── requirements.txt
+├── requirements-dev.txt
 │
-├── aegis/                          # Core Python package
-│   ├── __init__.py                 # Public API exports (AegisGate, AdmissionResult, etc.)
-│   ├── config.py                   # System configuration, constants, bit depths
-│   ├── exceptions.py               # Custom domain exceptions
-│   ├── models.py                   # Typed dataclasses (BatchResult, QuarantineRecord)
+├── crates/
+│   ├── aegis-core/                 # 100% Pure, Safe Rust algorithmic kernel
+│   │   ├── Cargo.toml              # Produces rlib and cdylib (libaegis.so)
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── morton.rs           # Fast SIMD bit-interleaving & binary search
+│   │       ├── trie.rs             # Compressed Adaptive Radix Trie
+│   │       ├── spatial.rs          # Negative space void gap evaluator
+│   │       ├── engine.rs           # Hybrid coordinator
+│   │       ├── snapshot.rs         # Zero-copy binary serialization (bincode / rkyv)
+│   │       ├── staging.rs          # 50 ms staged concurrency coordinator
+│   │       └── c_abi.rs            # Extern "C" bindings for Oracle PL/SQL callouts
 │   │
-│   ├── core/                       # In-memory spatial & algebraic kernel
-│   │   ├── __init__.py
-│   │   ├── encoders.py             # Normalization, categorical binning, geo-hashing
-│   │   ├── morton.py               # Bit interleaving logic & interval binary search
-│   │   ├── spatial_gate.py         # Stage 1: Domain bounds & void gap pre-filter
-│   │   ├── prefix_trie.py          # Stage 2: Compressed Adaptive Radix Trie
-│   │   └── engine.py               # Orchestrator: HybridSpatialTrieEngine
-│   │
-│   ├── adapters/                   # Pluggable database & storage adapters
-│   │   ├── __init__.py
-│   │   ├── base.py                 # Abstract BaseDatabaseAdapter
-│   │   ├── duckdb_adapter.py       # In-process DuckDB engine integration
-│   │   ├── oracle_adapter.py       # Enterprise Oracle Database client wrapper
-│   │   ├── delta_adapter.py        # Delta Lake Parquet and _delta_log integration
-│   │   └── memory_adapter.py       # Pure Arrow/Python testing adapter
-│   │
-│   └── cli/                        # Human-readable terminal commands
-│       ├── __init__.py
-│       └── main.py                 # Commands: audit, benchmark, inspect
+│   └── aegis-py/                   # PyO3 Python extension crate
+│       ├── Cargo.toml
+│       └── src/
+│           └── lib.rs              # Zero-copy PyArrow & Python bindings
 │
-├── examples/                       # Executable reference implementations
+├── python/                         # High-level Python SDK & database adapters
+│   └── aegis/
+│       ├── __init__.py             # Public exports (AegisGate, QuarantineMode, etc.)
+│       ├── config.py
+│       ├── exceptions.py
+│       ├── models.py               # Typed dataclasses
+│       │
+│       ├── adapters/               # Pluggable database adapters
+│       │   ├── __init__.py
+│       │   ├── base.py             # Abstract BaseDatabaseAdapter
+│       │   ├── duckdb_adapter.py   # In-process DuckDB engine integration
+│       │   ├── oracle_adapter.py   # Enterprise Oracle Database client wrapper
+│       │   ├── delta_adapter.py    # Delta Lake Parquet and _delta_log integration
+│       │   └── memory_adapter.py   # Pure Arrow/Python testing adapter
+│       │
+│       └── cli/                    # Full operational CLI suite
+│           ├── __init__.py
+│           └── main.py             # Commands: audit, benchmark, inspect
+│
+├── examples/                       # Runnable reference implementations
 │   ├── duckdb_streaming_gate.py    # Zero-dependency local streaming demo
 │   ├── oracle_clinical_gate.py     # Enterprise Oracle EHR simulation
 │   └── deltalake_s3_gate.py        # Cloud object storage ingestion gate
@@ -147,13 +158,15 @@ aegis/
     └── test_drift_compliance.py    # Strict k-anonymity fuzzing and zero-slip verification
 ```
 
+### 3.1 Dual-Output Build Targets
+1. **Python Wheel (`maturin develop` / `pip install -e .`):** Compiles `crates/aegis-py` and installs the Python extension module seamlessly.
+2. **Native C Shared Library (`cargo build -p aegis-core --release`):** Produces `target/release/libaegis.so` exporting clean `extern "C"` functions (`aegis_engine_create`, `aegis_engine_eval`, `aegis_engine_destroy`). This enables direct callouts from Oracle Database via PL/SQL `extproc` or C/C++ applications.
+
 ---
 
 ## 4. Component Technical Specifications
 
-### 4.1 Data Models (`aegis.models`)
-All data exchange structures must be immutable, strongly typed dataclasses:
-
+### 4.1 Data Models & Quarantine Modes (`python/aegis/models.py`)
 ```python
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional
@@ -164,10 +177,14 @@ class GateVerdict(str, Enum):
     QUARANTINED = "QUARANTINED"
     PARTIAL = "PARTIAL"
 
+class QuarantineMode(str, Enum):
+    AUGMENTED = "AUGMENTED"    # Default: Original schema + _aegis_* audit columns
+    JSON_BLOB = "JSON_BLOB"    # Generic (id, payload_json, quarantined_at, reason)
+
 @dataclass(frozen=True)
 class QuarantineRecord:
     record_index: int
-    quasi_identifiers: Dict[str, Any]
+    payload: Dict[str, Any]
     observed_historical_count: int
     batch_count: int
     required_threshold: int
@@ -185,42 +202,17 @@ class AdmissionResult:
     quarantine_records: List[QuarantineRecord] = field(default_factory=list)
 ```
 
-### 4.2 Domain Encoders (`aegis.core.encoders`)
-* **`DomainEncoder`**:
-  * Tracks global $[\min, \max]$ boundaries for numerical columns (e.g. `age`, `hours_worked`).
-  * Normalizes continuous values into $B$-bit unsigned integers ($B = 16$, values in $[0, 65535]$).
-  * Automatically maps discrete categoricals (e.g. `sex`, `education`) and high-cardinality codes (e.g. `zip_code`) to dense integer indices.
-  * Preserves metadata reverse mappings to produce human-readable quarantine diagnostic messages.
+### 4.2 Quarantine Handling: Row-Level Partitioning
+When an incoming micro-batch contains a mixture of safe and violating records:
+* **No Pipeline Blocking:** Aegis performs row-level segregation. Safe records ($c_{\text{hist}} + c_{\text{batch}} \ge k$) are approved and committed immediately to the production database table.
+* **Quarantine Diversion:** Violating records ($c < k$) are diverted to a dedicated quarantine isolation table (`${table_name}_quarantine`) with audit metadata.
 
-### 4.3 Morton Space-Filling Curve Engine (`aegis.core.morton`)
-* Implements multi-dimensional bit interleaving for $d \in [2, 16]$ dimensions.
-* Employs standard bitwise manipulation routines (magic numbers / bit shifts) for nanosecond execution.
-* Maintains a sorted list of historical partition intervals $[(z_{\min, 1}, z_{\max, 1}), \dots, (z_{\min, M}, z_{\max, M})]$.
-* Provides an $O(\log M)$ binary search method `point_in_intervals(z: int) -> bool` using Python's `bisect` module.
-
-### 4.4 Compressed Prefix Trie (`aegis.core.prefix_trie`)
-* **`AdaptiveRadixTrie`**:
-  * Root node branches into level 1 ($q_1$), descending to level $d$ ($q_d$).
-  * Intermediate nodes use compact dictionaries or indexed arrays.
-  * Leaf nodes store the historical count integer $c_{\text{hist}}$.
-  * Core methods:
-    * `insert(tuple_key: Tuple[int, ...], count: int = 1) -> None`
-    * `lookup(tuple_key: Tuple[int, ...]) -> int`: Returns exact count or 0 if unreached.
-    * `batch_insert(entries: List[Tuple[Tuple[int, ...], int]]) -> None`: Bulk loading.
-    * `memory_footprint_bytes() -> int`: Reports RAM consumption.
-
-### 4.5 Orchestrator Engine (`aegis.core.engine`)
-* **`AegisEngine`**:
-  * Integrates the spatial gate and the prefix trie.
-  * `fit(schema_definition: Dict[str, str]) -> None`: Configures quasi-identifiers and domains.
-  * `index_historical_corpus(data: pa.Table) -> None`: Generates 1D spatial intervals and populates the prefix trie.
-  * `evaluate(batch: pa.Table) -> Tuple[pa.Table, List[QuarantineRecord]]`:
-    1. Aggregates identical records within the micro-batch to compute $c_{\text{batch}}$.
-    2. Runs Stage 1 spatial gate. Out-of-bounds candidates bypass the trie and are flagged as $c_{\text{hist}} = 0$ in $<0.05\,\mu\text{s}$.
-    3. Runs Stage 2 trie traversal on surviving candidates to retrieve $c_{\text{hist}}$.
-    4. Evaluates $c_{\text{hist}} + c_{\text{batch}} \ge k$.
-    5. Splits batch into approved rows (returned as an Arrow Table) and quarantined records.
-  * `commit_approved(approved_batch: pa.Table) -> None`: Updates in-memory trie state incrementally so subsequent streaming batches immediately reflect newly committed peers.
+### 4.3 High-Dimensionality: Subspace Clique Decomposition
+When tracked quasi-identifiers exceed 6 dimensions ($d > 6$):
+* To prevent exponential trie expansion and 64-bit Morton overflow, Aegis automatically decomposes $Q$ into overlapping marginal cliques (e.g., $S_1 = \{\text{Age}, \text{Sex}, \text{ZIP}\}$, $S_2 = \{\text{ZIP}, \text{Occupation}, \text{Hours}\}$).
+* **Theorem 5 (Subspace Monotonicity):**
+  $$\pi_{S_1}(r) = \pi_{S_1}(t) \impliedby \pi_Q(r) = \pi_Q(t) \implies c_{\text{hist}, Q}(t) \le c_{\text{hist}, S_1}(\pi_{S_1}(t))$$
+  If a candidate record is a singleton in any low-dimensional sub-clique, its frequency in the full 20-dimensional space is mathematically guaranteed to be $\le 0$. This allows lightweight 3D-4D sub-tries to filter outliers in nanoseconds while keeping RAM usage below $20\text{ MB}$.
 
 ---
 
@@ -244,7 +236,6 @@ Aegis discriminates between small and large commits automatically using a **Batc
 
 * **Cost of Sequential Point Execution:**
   $$T_{\text{seq}}(N) = N \cdot t_{\text{point}} \approx N \times 0.10\,\mu\text{s}$$
-  For $N = 50$, $T_{\text{seq}} \approx 5.0\,\mu\text{s}$.
 * **Cost of Vectorized Pre-Aggregation:**
   $$T_{\text{vec}}(N) = T_{\text{setup}} + T_{\text{hash\_agg}}(N) + U_{\text{boundary}} \cdot t_{\text{point}}$$
   where $T_{\text{setup}} \approx 80\,\mu\text{s}$ (hash table provisioning in PyArrow/Polars) and $U_{\text{boundary}} \ll N$.
@@ -253,7 +244,7 @@ Aegis discriminates between small and large commits automatically using a **Batc
 1. **Micro-Batch Fast-Path ($N < \tau$):** When batch size is below the threshold, the fixed overhead of provisioning hash aggregation tables exceeds the cost of direct trie traversal. Aegis executes the **Sequential Fast-Path**, evaluating tuples directly in $<10\,\mu\text{s}$.
 2. **Vectorized Aggregation Path ($N \ge \tau$):** When batch size reaches or exceeds $\tau$, the cost of row-by-row Python iteration dominates. Aegis triggers the **Vectorized Aggregation Path**, collapsing identical tuples via SIMD kernels and short-circuiting intrinsically compliant clusters ($c_{\text{batch}} \ge k$).
 3. **Data Format Awareness:**
-   * If incoming records arrive as a native `pyarrow.Table` or `duckdb` Arrow stream, Aegis biases toward the vectorized path even at smaller sizes ($N \ge 250$), because columnar memory buffers are already allocated.
+   * If incoming records arrive as a native `pyarrow.Table` or `duckdb` Arrow stream, Aegis biases toward the vectorized path even at smaller sizes ($N \ge 250$).
    * If incoming records arrive as a Python list of dictionaries or single-row webhooks, Aegis routes directly to the sequential point fast-path to avoid conversion overhead.
 
 ### 5.4 Non-Streaming & Bulk Initial Ingestion
@@ -278,21 +269,44 @@ For distributed clusters processing massive workloads across dozens of nodes:
 
 ---
 
-## 6. Pluggable Database Adapters
+## 6. Concurrency, Race Conditions & Cold-Start Persistence
 
-### 6.1 Abstract Adapter Contract (`aegis.adapters.base`)
+### 6.1 Concurrency Model: Snapshot Isolation with 50 ms Staging Buffer
+In multi-threaded ingestion environments:
+* **Read-Heavy Snapshot Isolation:** Multiple worker threads evaluate candidate micro-batches concurrently against committed trie state without acquiring write locks.
+* **Monotonic Safety Guarantee:** Historical counts only increase upon approved commits ($\Delta c \ge 0$). Evaluating against committed snapshots can never over-estimate counts; therefore, **concurrency mathematically cannot cause a compliance false negative ($FN = 0$ is preserved)**.
+* **Staged Buffer Coordinator (Preventing Concurrent False Positives):** If a batch contains borderline records that are sub-threshold ($c < k$), rather than immediately dumping them to quarantine, Aegis holds them in a thread-safe in-memory staging coordinator for a configurable window (default **50 ms**). If another concurrent streaming thread delivers matching sibling records within the window, they combine to satisfy $k$-anonymity and commit together.
+
+### 6.2 Persistence & Cold-Start Recovery
+* **Binary Snapshot Sidecar:** Aegis serializes its in-memory Rust trie into a compact binary snapshot file using zero-copy serialization (`bincode` / `rkyv`).
+* **Microsecond Cold-Start:** Loading a 14 MB binary snapshot takes $<10\text{ ms}$ on service startup, restoring the admission gate immediately without querying the persistent database.
+* **Replay & Fallback:** If the snapshot is missing or stale, Aegis falls back to loading historical records from the target database adapter in a linear bulk pass.
+
+---
+
+## 7. Pluggable Database Adapters
+
+### 7.1 Abstract Adapter Contract (`aegis.adapters.base`)
 ```python
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
 import pyarrow as pa
+from aegis.models import QuarantineMode
 
 class BaseDatabaseAdapter(ABC):
     """Abstract interface defining the contract for all storage integrations."""
 
-    def __init__(self, table_name: str, quasi_identifiers: List[str], k_threshold: int = 5):
+    def __init__(
+        self, 
+        table_name: str, 
+        quasi_identifiers: List[str], 
+        k_threshold: int = 5,
+        quarantine_mode: QuarantineMode = QuarantineMode.AUGMENTED
+    ):
         self.table_name = table_name
         self.quasi_identifiers = quasi_identifiers
         self.k_threshold = k_threshold
+        self.quarantine_mode = quarantine_mode
 
     @abstractmethod
     def connect(self) -> None:
@@ -315,22 +329,20 @@ class BaseDatabaseAdapter(ABC):
         pass
 ```
 
-### 6.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
+### 7.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
 * Connects via `duckdb` (either `:memory:` or a local `.duckdb` database file).
 * Uses zero-copy Arrow registration via `duckdb.arrow()`.
-* Automatically provisions two tables:
-  * Production table: `${table_name}`
-  * Quarantine table: `${table_name}_quarantine` (stores record payload, rejection stage, observed count, timestamp).
+* Supports both `AUGMENTED` and `JSON_BLOB` quarantine table creation.
 * Serves as the primary zero-dependency trial engine for automated test suites.
 
-### 6.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
+### 7.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
 * Uses `python-oracledb` in thin or thick mode.
 * Intercepts batch writes before SQL transmission:
   * Approved rows are committed via bulk `cursor.executemany("INSERT INTO ...")`.
   * Quarantined rows are written to an Oracle isolation table: `${table_name}_QUARANTINE`.
 * Enforces atomic transaction boundaries (rolls back production insert if an unhandled failure occurs).
 
-### 6.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
+### 7.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
 * Uses `deltalake` (Rust/Python engine).
 * Reads historical Parquet files and metadata from `_delta_log/`.
 * Writes approved micro-batches via `write_deltalake(..., mode="append")`.
@@ -338,9 +350,9 @@ class BaseDatabaseAdapter(ABC):
 
 ---
 
-## 7. Non-Functional & Operational Requirements
+## 8. Non-Functional & Operational Requirements
 
-### 7.1 Performance Benchmarks
+### 8.1 Performance Benchmarks
 * **Single-Core Throughput:** $\ge 120,000\text{ records/second}$.
 * **Latency Profile:**
   * Out-of-Domain Outliers (Stage 1 Spatial Knockout): $\le 0.05\,\mu\text{s}$.
@@ -348,20 +360,17 @@ class BaseDatabaseAdapter(ABC):
   * Singleton Trie Traps (Full Depth Traversal): $\le 4.00\,\mu\text{s}$.
 * **Zero Disk I/O:** 0.00 MB read from disk during real-time admission evaluation.
 
-### 7.2 Memory Budget
+### 8.2 Memory Budget
 * For a historical corpus of $1,000,000$ unique quasi-identifier combinations ($d = 5$), the compressed prefix trie must not exceed **25 MB RAM**.
-
-### 7.3 Thread-Safety & Concurrency
-* The internal trie and spatial gate must support concurrent read lookups across worker threads using `threading.RLock` or atomic copy-on-write pointer swaps.
 
 ---
 
-## 8. Human-Engineered Code Standards
+## 9. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
 1. **Zero AI Emojis & Icons:** Strictly NO robot emojis, sparkles, rocket ships, warning triangles, or decorative icons in code, logs, terminal outputs, or docstrings.
-2. **Professional UNIX Logging:** Use standard Python `logging` with structured timestamps:
+2. **Professional UNIX Logging:** Use standard Python and Rust `tracing` / `logging` with structured timestamps:
    ```
    [INFO] 2026-10-13 15:30:00 - Evaluated batch of 1,000 records in 42.1 us. 0 violations.
    [WARN] 2026-10-13 15:30:01 - Quarantined 1 record: singleton detected (observed_count=0, required=5).
@@ -373,7 +382,26 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 9. Automated Test Suite Specification
+## 10. Operational Command-Line Interface (`aegis.cli`)
+
+Aegis provides a clean terminal CLI suite for automated pipeline checks and audits:
+
+* **`aegis audit`**: Runs pre-commit batch or file audits:
+  ```bash
+  aegis audit --dataset data/patients_stream.parquet --quasi-ids age,zip,hours --k 5
+  ```
+* **`aegis benchmark`**: Profiles local latency, throughput, and memory:
+  ```bash
+  aegis benchmark --rows 1000000 --dimensions 4 --threads 4
+  ```
+* **`aegis inspect`**: Inspects quarantined records and analyzes outlier clusters:
+  ```bash
+  aegis inspect --table patients_quarantine --limit 20
+  ```
+
+---
+
+## 11. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
@@ -388,6 +416,8 @@ The test suite must be implemented under `tests/` using `pytest`:
    * Test Stage 1 negative space void gap knockout (candidate outside file bounds rejected in $<0.05\,\mu\text{s}$).
    * Test Stage 2 Cartesian spoof interception (empty coordinate falling inside 1D file interval is caught by Stage 2 trie).
 4. **`test_duckdb_adapter.py`**:
-   * End-to-end integration test: seed 55 baseline records, stream micro-batch with safe records and Margaret Holden outlier ($c=0$), verify safe records commit to `patients` and Margaret routes to `patients_quarantine`.
-5. **`test_drift_compliance.py`**:
+   * End-to-end integration test: seed 55 baseline records, stream micro-batch with safe records and Margaret Holden outlier ($c=0$), verify safe records commit to `patients` and Margaret routes to `patients_quarantine` (testing both `AUGMENTED` and `JSON_BLOB` modes).
+5. **`test_concurrency_staging.py`**:
+   * Multi-threaded test: fire concurrent sub-threshold batches ($c=3$ on Thread 1, $c=2$ on Thread 2); verify staging coordinator allows them to combine and commit ($c=5 \ge k$) without dropping to quarantine.
+6. **`test_drift_compliance.py`**:
    * High-throughput fuzzing: generate 10,000 synthetic singletons across multi-dimensional space; assert that zero singletons are admitted ($FN = 0$ invariant).
