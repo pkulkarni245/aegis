@@ -93,7 +93,67 @@ If the combined frequency is strictly less than $k$, the record violates $k$-ano
 
 ---
 
-## 3. High-Performance Language Architecture: Rust Core & PyO3 Bindings
+## 3. Quasi-Identifier Determination, Automated Profiling & Schema Evolution
+
+### 3.1 Hybrid Policy Model: Configuration with Intelligent Fallback
+Aegis determines which columns act as quasi-identifiers using a **Hybrid Policy Model**:
+1. **Explicit Policy Declaration (Primary):** Data engineers or compliance officers define a machine-readable policy (`aegis_policy.json` or YAML) or declare columns in Python/Rust configuration (e.g., `quasi_identifiers = ["age", "zip_code", "sex", "hours_worked"]`).
+2. **Automated Two-Tier Catalog Profiler (Fallback & Auto-Discovery):** If a table has no pre-existing policy, Aegis executes an automated discovery workflow:
+   * **Tier 1 (Database Catalog Discovery):** Queries standard database catalog metadata (`information_schema.columns`, Oracle `ALL_TAB_COLUMNS`, or Iceberg/Delta schema definitions) for column names, data types, nullability, and database comments (e.g. `COMMENT ON COLUMN patients.zip IS 'aegis:qi'`).
+   * **Tier 2 (Statistical Sample Profiling):** Reads a lightweight statistical sample (default: $10,000$ rows) to compute distinct-value ratios, cardinality, and distribution entropy.
+   * **Policy Export:** Automatically exports a complete machine-readable `aegis_policy.json` file that can be committed to Git or edited programmatically.
+
+### 3.2 Four-Tier Column Classification & Direct Identifier Separation
+To eliminate false alarms and avoid accidental 100% quarantine rates, Aegis employs a multi-signal classifier that separates columns into four distinct categories:
+
+| Column Category | Definition & Examples | Classification Rules | Aegis Handling |
+| :--- | :--- | :--- | :--- |
+| **1. Direct Identifiers (PII)** | Unique keys: `ssn`, `mrn`, `patient_id`, `email`, `phone`, `uuid`. | High uniqueness ($U/N > 0.95$) OR regex match against direct PII patterns. | **Excluded from $k$-anonymity tuple.** Issued as an audit warning (should be pseudonymized/tokenized upstream). |
+| **2. Quasi-Identifiers (Indirect Identifiers)** | Demographics: `age`, `zip_code`, `sex`, `race`, `occupation`, `admission_date`. | Matches HIPAA 18 Safe Harbor demographics AND intermediate cardinality ($1 < U < 0.95N$). | **Tracked in Spatial-Trie Engine.** Governs $k$-anonymity admission gating. |
+| **3. Inert Operational Metadata** | Pipeline fields: `created_at`, `ingested_at`, `row_version`, `etl_batch_id`. | Matches operational naming patterns (`*_timestamp`, `*_id`, `version`) and pipeline conventions. | **Ignored by Gate.** Passes through without affecting $k$-anonymity counts. *Timestamps are NOT treated as QIs by default.* |
+| **4. Sensitive Payload** | Confidential outcomes: `diagnosis_code`, `salary`, `lab_result`, `clinical_notes`. | High-entropy continuous text, diagnosis codes, or clinical outcome measurements. | **Pass-Through Payload.** Preserved intact in production commit; evaluated for $l$-diversity if configured. |
+
+### 3.3 Continuous Attributes & Machine-Configurable Granularity
+Continuous quasi-identifiers (such as continuous numerical values or demographic event dates) can cause artificial singletons if evaluated as raw microsecond/floating-point literals. Aegis applies intelligent default binning with full machine configurability:
+
+* **Demographic Dates vs. Operational Timestamps:**
+  * Operational ingestion timestamps (`created_at`) are excluded entirely.
+  * Real demographic dates (e.g., `date_of_birth` or `admission_date`) are automatically truncated to standard compliance granularity: `day` (YYYY-MM-DD), `month` (YYYY-MM), or `year` (YYYY).
+* **Continuous Numerical Variables:**
+  * Continuous metrics (e.g. `income` or `hours_worked`) are quantized to $B$-bit integers via linear min-max binning or rounded to configurable decimal precision.
+* **Machine Configurability:**
+  * Every binning rule is exposed in the machine-readable `aegis_policy.json`:
+    ```json
+    {
+      "table_name": "clinical_encounters",
+      "k_threshold": 5,
+      "quarantine_mode": "AUGMENTED",
+      "quasi_identifiers": [
+        {"column": "age", "type": "integer", "bin_width": 1},
+        {"column": "zip_code", "type": "string", "prefix_length": 5},
+        {"column": "admission_date", "type": "date", "granularity": "day"},
+        {"column": "hours_worked", "type": "float", "rounding_decimals": 0}
+      ],
+      "direct_identifiers_excluded": ["patient_id", "mrn"],
+      "operational_metadata_ignored": ["ingested_at", "batch_uuid"]
+    }
+    ```
+
+### 3.4 Schema Evolution, Drift & Signature Validation
+In production databases, tables evolve over time via DDL alterations (`ALTER TABLE ADD COLUMN`) or streaming JSON payload drift. Aegis handles schema evolution deterministically:
+
+1. **Cryptographic Schema Signature:**
+   * Aegis computes a SHA-256 signature of the tracked quasi-identifier schema (column names, ordered sequence, and target data types).
+2. **Missing Quasi-Identifiers:**
+   * If an incoming batch is missing a required quasi-identifier column, Aegis immediately halts with a `SchemaMismatchError`. A commit cannot be proven compliant without all required quasi-identifiers.
+3. **Novel Column Detection:**
+   * When an incoming batch contains columns not present in the active policy:
+     * *If the column matches known operational metadata patterns:* Aegis passes it through safely to the database commit.
+     * *If the column matches demographic quasi-identifier patterns (e.g., a new `ethnicity` or `marital_status` column):* Aegis does not silently ignore it. Silently ignoring a new demographic attribute creates an unmonitored privacy leak. Aegis halts or issues a high-priority `UnregisteredQuasiIdentifierAlert`, requiring an updated, approved policy file before background re-indexing incorporates the new dimension.
+
+---
+
+## 4. High-Performance Language Architecture: Rust Core & PyO3 Bindings
 
 To maximize throughput without compromising on systems integration, Aegis is built as a **Dual-Crate Cargo Workspace with Maturin**:
 
@@ -164,7 +224,7 @@ aegis/
 
 ---
 
-## 4. Component Technical Specifications
+## 5. Component Technical Specifications
 
 ### 4.1 Data Models & Quarantine Modes (`python/aegis/models.py`)
 ```python
@@ -216,7 +276,7 @@ When tracked quasi-identifiers exceed 6 dimensions ($d > 6$):
 
 ---
 
-## 5. Heavy Stream & Large-Batch Architectural Scaling
+## 6. Heavy Stream & Large-Batch Architectural Scaling
 
 ### 5.1 Algorithmic Invariance Across Commit Sizes
 Aegis uses the **exact same dual-stage mathematical algorithm** (Morton spatial gating + in-memory prefix trie) for both small micro-batches ($N = 100$) and massive bulk loads ($N = 10,000,000$). However, the **execution pattern shifts from sequential point queries to vectorized set algebra**.
@@ -269,24 +329,24 @@ For distributed clusters processing massive workloads across dozens of nodes:
 
 ---
 
-## 6. Concurrency, Race Conditions & Cold-Start Persistence
+## 7. Concurrency, Race Conditions & Cold-Start Persistence
 
-### 6.1 Concurrency Model: Snapshot Isolation with 50 ms Staging Buffer
+### 7.1 Concurrency Model: Snapshot Isolation with 50 ms Staging Buffer
 In multi-threaded ingestion environments:
 * **Read-Heavy Snapshot Isolation:** Multiple worker threads evaluate candidate micro-batches concurrently against committed trie state without acquiring write locks.
 * **Monotonic Safety Guarantee:** Historical counts only increase upon approved commits ($\Delta c \ge 0$). Evaluating against committed snapshots can never over-estimate counts; therefore, **concurrency mathematically cannot cause a compliance false negative ($FN = 0$ is preserved)**.
 * **Staged Buffer Coordinator (Preventing Concurrent False Positives):** If a batch contains borderline records that are sub-threshold ($c < k$), rather than immediately dumping them to quarantine, Aegis holds them in a thread-safe in-memory staging coordinator for a configurable window (default **50 ms**). If another concurrent streaming thread delivers matching sibling records within the window, they combine to satisfy $k$-anonymity and commit together.
 
-### 6.2 Persistence & Cold-Start Recovery
+### 7.2 Persistence & Cold-Start Recovery
 * **Binary Snapshot Sidecar:** Aegis serializes its in-memory Rust trie into a compact binary snapshot file using zero-copy serialization (`bincode` / `rkyv`).
 * **Microsecond Cold-Start:** Loading a 14 MB binary snapshot takes $<10\text{ ms}$ on service startup, restoring the admission gate immediately without querying the persistent database.
 * **Replay & Fallback:** If the snapshot is missing or stale, Aegis falls back to loading historical records from the target database adapter in a linear bulk pass.
 
 ---
 
-## 7. Pluggable Database Adapters
+## 8. Pluggable Database Adapters
 
-### 7.1 Abstract Adapter Contract (`aegis.adapters.base`)
+### 8.1 Abstract Adapter Contract (`aegis.adapters.base`)
 ```python
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Optional
@@ -329,20 +389,20 @@ class BaseDatabaseAdapter(ABC):
         pass
 ```
 
-### 7.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
+### 8.2 Embedded Analytics Adapter (`aegis.adapters.duckdb_adapter`)
 * Connects via `duckdb` (either `:memory:` or a local `.duckdb` database file).
 * Uses zero-copy Arrow registration via `duckdb.arrow()`.
 * Supports both `AUGMENTED` and `JSON_BLOB` quarantine table creation.
 * Serves as the primary zero-dependency trial engine for automated test suites.
 
-### 7.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
+### 8.3 Enterprise Relational Adapter (`aegis.adapters.oracle_adapter`)
 * Uses `python-oracledb` in thin or thick mode.
 * Intercepts batch writes before SQL transmission:
   * Approved rows are committed via bulk `cursor.executemany("INSERT INTO ...")`.
   * Quarantined rows are written to an Oracle isolation table: `${table_name}_QUARANTINE`.
 * Enforces atomic transaction boundaries (rolls back production insert if an unhandled failure occurs).
 
-### 7.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
+### 8.4 Cloud Lakehouse Adapter (`aegis.adapters.delta_adapter`)
 * Uses `deltalake` (Rust/Python engine).
 * Reads historical Parquet files and metadata from `_delta_log/`.
 * Writes approved micro-batches via `write_deltalake(..., mode="append")`.
@@ -350,9 +410,9 @@ class BaseDatabaseAdapter(ABC):
 
 ---
 
-## 8. Non-Functional & Operational Requirements
+## 9. Non-Functional & Operational Requirements
 
-### 8.1 Performance Benchmarks
+### 9.1 Performance Benchmarks
 * **Single-Core Throughput:** $\ge 120,000\text{ records/second}$.
 * **Latency Profile:**
   * Out-of-Domain Outliers (Stage 1 Spatial Knockout): $\le 0.05\,\mu\text{s}$.
@@ -360,12 +420,12 @@ class BaseDatabaseAdapter(ABC):
   * Singleton Trie Traps (Full Depth Traversal): $\le 4.00\,\mu\text{s}$.
 * **Zero Disk I/O:** 0.00 MB read from disk during real-time admission evaluation.
 
-### 8.2 Memory Budget
+### 9.2 Memory Budget
 * For a historical corpus of $1,000,000$ unique quasi-identifier combinations ($d = 5$), the compressed prefix trie must not exceed **25 MB RAM**.
 
 ---
 
-## 9. Human-Engineered Code Standards
+## 10. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
@@ -382,7 +442,7 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 10. Operational Command-Line Interface (`aegis.cli`)
+## 11. Operational Command-Line Interface (`aegis.cli`)
 
 Aegis provides a clean terminal CLI suite for automated pipeline checks and audits:
 
@@ -401,7 +461,7 @@ Aegis provides a clean terminal CLI suite for automated pipeline checks and audi
 
 ---
 
-## 11. Automated Test Suite Specification
+## 12. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
