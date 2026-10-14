@@ -1,5 +1,5 @@
 # Project Aegis: System Requirements Specification
-**Document Version:** 2.2.0  
+**Document Version:** 2.3.0  
 **Classification:** Engineering Design & Implementation Specification  
 **Target Repository:** `/home/pavan/aegis`  
 **Distribution:** Internal Engineering / Prototype Implementation  
@@ -493,7 +493,52 @@ Weakly typed ingestion channels (e.g., CSV feeds or JSON webhooks) frequently ex
 
 ---
 
-## 12. Human-Engineered Code Standards
+## 12. Distributed Architecture, State Persistence & Telemetry
+
+### 12.1 Multi-Node Deployment & State Synchronization
+When write ingestion is horizontally scaled across multiple worker processes, microservices, or Spark executors:
+* **Embedded Decentralized Architecture:** Each worker process embeds an in-process Aegis engine executing at sub-microsecond memory speed ($0.08\,\mu\text{s}$).
+* **Mathematical Invariance Under Distribution:** Because historical frequency counts are monotonically non-decreasing, local evaluation against committed storage guarantees $FN = 0$ independently on every node. An unmasked singleton is never falsely admitted.
+* **Asynchronous CDC Hydration:** Ingestion workers subscribe to database CDC streams or Delta Lake transaction log commits (`_delta_log/`) to periodically re-hydrate local trie leaf counts.
+* **Cross-Worker Cohort Reconciliation:** If concurrent workers ingest sibling fragments of an unseen demographic tuple ($c_1 = 3, c_2 = 2$ with $k = 5$), both fragments are safely isolated to quarantine on ingestion; the automated quarantine drain reconciles and admits the combined cohort once committed to storage.
+
+### 12.2 Asynchronous Sidecar Snapshotting & Atomic Compaction
+To ensure $<10\text{ ms}$ cold starts without degrading write-path throughput:
+* **Zero Disk I/O Write Path:** Admission decisions operate entirely against RAM; no synchronous disk writes or WAL flushes occur during batch evaluation.
+* **Asynchronous Background Persistence Worker:** A dedicated background thread monitors engine state and serializes the binary snapshot (`bincode` / `rkyv`) upon meeting configurable triggers:
+  * Elapsed interval: Every $T$ seconds (default: 60s).
+  * Mutated record delta: After $N$ newly admitted records (default: 100,000 records).
+  * Process lifecycle: Flushed synchronously upon graceful engine termination (`Drop` / `SIGTERM`).
+* **Atomic Compaction:** Snapshots are written to a temporary sidecar (`snapshot.bin.tmp`) and swapped atomically using POSIX `rename()`, preventing corrupted snapshot states during ungraceful power loss.
+
+### 12.3 Memory Safety Ceiling & Dead-Letter Spooling
+To safeguard host stability under massive combinatorial demographic cardinality:
+* **Configurable RAM Ceiling:** Administrators define a strict upper memory boundary for the in-memory trie (default: `--max-memory-mb 512`).
+* **Fail-Closed Memory Defense:** If heap allocation approaches the configured safety ceiling:
+  * Aegis refuses to instantiate novel trie paths.
+  * Incoming batches containing unseen quasi-identifier tuples are diverted directly to the encrypted Emergency Dead-Letter Spool (`_aegis_emergency_spool/`).
+  * Aegis emits a high-priority `MemoryPressureAlert` structured log and Prometheus alert.
+  * Historical counts for pre-existing paths remain queryable, preventing global pipeline collapse while strictly preserving $FN = 0$.
+
+### 12.4 Zero-Copy Apache Arrow C Data Interface
+To achieve the benchmark target of $\ge 120,000\text{ records/second}$ with sub-microsecond evaluation across Python and Rust:
+* **FFI PyCapsule Pointer Passing:** Batches flow across the Python/Rust boundary (`aegis-py`) via the Apache Arrow C Data Interface (`arrow-rs` / `pyarrow` C ABI).
+* **Zero-Copy Memory Semantics:** Rust directly inspects the Arrow array buffers allocated by DuckDB, Polars, or PyArrow via raw memory pointers without copying bytes, extracting row tuples, or invoking Python interpreter object boxing.
+
+### 12.5 Prometheus / OpenTelemetry Telemetry Exporter
+For enterprise observability across production Kubernetes deployments:
+* **Prometheus Metrics Endpoint:** Aegis provides a lightweight Prometheus-compatible metrics collector (and optional `/metrics` HTTP exporter):
+  * `aegis_records_evaluated_total`: Total records processed counter.
+  * `aegis_records_admitted_total`: Compliant records committed counter.
+  * `aegis_records_quarantined_total`: Outlier singletons isolated counter.
+  * `aegis_evaluation_duration_seconds`: Histogram of admission latency percentiles (p50, p90, p99, p99.9).
+  * `aegis_stage1_knockout_ratio`: Ratio of records rejected via Stage 1 spatial void gate.
+  * `aegis_trie_memory_bytes`: In-memory gauge tracking prefix trie RAM consumption.
+* **In-Process Python/Rust Stats API:** Real-time metrics dictionary accessible programmatically via `engine.get_metrics()`.
+
+---
+
+## 13. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
@@ -510,7 +555,7 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 13. Operational Command-Line Interface (`aegis.cli`)
+## 14. Operational Command-Line Interface (`aegis.cli`)
 
 Aegis provides a clean terminal CLI suite for automated pipeline checks and audits:
 
@@ -529,7 +574,7 @@ Aegis provides a clean terminal CLI suite for automated pipeline checks and audi
 
 ---
 
-## 14. Automated Test Suite Specification
+## 15. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
