@@ -425,7 +425,39 @@ class BaseDatabaseAdapter(ABC):
 
 ---
 
-## 10. Human-Engineered Code Standards
+## 10. Enterprise Security, Fault Resilience & Audit Defense
+
+### 10.1 Fault Resilience: Fail-Closed with Emergency Dead-Letter Spooling
+In mission-critical enterprise environments, unexpected engine faults (such as memory exhaustion, adapter disconnects, or unhandled exceptions) must never compromise privacy:
+* **The Non-Negotiable Invariant:** Aegis operates under a strict **Fail-Closed** policy. If an admission verdict cannot be computed with 100% mathematical certainty, unverified data is **NEVER committed to the production database table** ($FN = 0$ is preserved under all conditions).
+* **Emergency Dead-Letter Spooling:** Rather than failing abruptly and crashing the upstream pipeline, Aegis diverts unverified batches to an encrypted, local disk-backed Emergency Dead-Letter Spool directory (`_aegis_emergency_spool/`).
+* **Recovery & Drain:** Once the Aegis engine recovers or additional RAM is allocated, an administrator or automated supervisor drains the emergency spool, evaluating each buffered batch in sequence before committing.
+
+### 10.2 Quarantine Lifecycle: Automated Cohort Re-Evaluation & Reconciliation
+Quarantined records should not remain in isolation indefinitely if subsequent streaming batches naturally complete their demographic cohort:
+* **Cohort-Eligible Flagging:** When an approved commit increases historical counts ($c_{\text{hist}}$) in the prefix trie, Aegis checks if any active quarantined equivalence classes now satisfy $c_{\text{hist}} + c_{\text{quarantined}} \ge k$.
+* **Automated Reconciliation:** If the threshold is satisfied, Aegis marks the quarantined records as `COHORT_COMPLIANT`.
+* **Safe Promotion:** A background worker (or the CLI command `aegis quarantine drain --table <name>`) promotes these records into the production table with an audit note (`_aegis_released_at`, `_aegis_reconciled_cohort_size`), preventing data loss while preserving continuous compliance.
+
+### 10.3 Cryptographic Audit Immutability: SHA-256 Hash-Chained Ledger
+To satisfy statutory audits under HIPAA Security Rule (§ 164.312(b)) and GDPR (Article 30):
+* **Tamper-Evident Ledger:** Every admission verdict (both approved commits and quarantined outliers) generates a cryptographically signed audit entry linked in an append-only hash chain:
+  $$H_i = \text{SHA256}(H_{i-1} \parallel \text{Timestamp}_i \parallel \text{BatchID}_i \parallel \text{Verdict}_i \parallel \text{QuarantineMerkleRoot}_i)$$
+* **Non-Repudiation:** If an insider or compromised database administrator alters, deletes, or inserts records into the quarantine table, the hash chain breaks deterministically during verification (`aegis audit verify-ledger`), proving tampering to regulatory auditors.
+
+### 10.4 Adversarial Defense: Sybil "Cohort Stuffing" Mitigation
+In an adversarial environment, an attacker attempting to learn a target victim's sensitive diagnosis might inject artificial "decoy" records beforehand to force $c_{\text{hist}} \ge k$:
+* **Provenance & Source Diversity:** Aegis tracks data provider/source IDs (e.g. clinic ID, ingestion client credentials). A cohort is only considered safe if records demonstrate provenance diversity across distinct source channels.
+* **Temporal Burst Anomaly Detection:** If an identical demographic combination experiences an unnatural arrival spike ($>3\sigma$ above historical baseline) from a single ingestion channel within a short time window, Aegis flags a `CohortPoisoningAnomaly`. The batch is routed to quarantine pending administrative verification.
+
+### 10.5 Microarchitectural Privacy: Context-Aware Timing Defense
+To prevent side-channel timing attacks where an external attacker measures microsecond execution differences between Stage 1 spatial knockout ($0.04\,\mu\text{s}$) and Stage 2 trie traversal ($3.8\,\mu\text{s}$):
+* **Internal Database Pipelines:** Embedded adapters (DuckDB in-process, Oracle connection pool, Spark executors) run at native sub-microsecond speed without artificial padding.
+* **Network-Exposed Endpoints:** When Aegis is deployed behind an HTTP REST catalog proxy or webhook receiver, Aegis applies **quantized micro-window padding and random jitter** (clamping responses to uniform $10\,\mu\text{s}$ windows), preventing external adversaries from statistically inferring internal demographic density.
+
+---
+
+## 11. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
@@ -442,7 +474,7 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 11. Operational Command-Line Interface (`aegis.cli`)
+## 12. Operational Command-Line Interface (`aegis.cli`)
 
 Aegis provides a clean terminal CLI suite for automated pipeline checks and audits:
 
@@ -461,7 +493,7 @@ Aegis provides a clean terminal CLI suite for automated pipeline checks and audi
 
 ---
 
-## 12. Automated Test Suite Specification
+## 13. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
