@@ -471,6 +471,26 @@ When records are purged from the database due to GDPR "Right to be Forgotten", C
 * **Dynamic $O(d)$ Trie Decrement (`retract_record`):** Aegis provides a retraction hook for database CDC delete triggers and `DELETE` events. The prefix trie traverses the quasi-identifier path in $O(d)$ time and decrements the leaf count.
 * **Erosion Alerting (`ErosionWarning`):** If a deletion drops an existing cohort below $k$ ($c_{\text{surviving}} < k$), Aegis raises an `ErosionWarning` and logs the impacted quasi-identifier tuple to the audit ledger, alerting data stewards to either generalize or pseudonymize the remaining records.
 
+### 11.3 Out-of-Vocabulary (OOV) Categorical Attributes
+In streaming datasets, categorical quasi-identifiers (such as occupations, state codes, or hospital clinics) may present unseen domain values not observed in the historical baseline or catalog profiler:
+* **Dedicated `<OOV>` Token with Safe Zero-Count Invariant:** Rather than throwing an unhandled exception or forcing dictionary re-indexing during high-speed ingestion, Aegis maps novel categorical strings to a reserved `<OOV>` categorical token.
+* **Evaluation Semantics:** Historical frequency for any unseen token is strictly zero ($c_{\text{hist}}(\text{OOV}) \equiv 0$). Aegis evaluates the within-batch count $c_{\text{batch}}(\text{OOV})$. If $c_{\text{batch}} < k$, the record is routed to quarantine under the Fail-Closed invariant. If a batch naturally brings $k$ or more identical novel values ($c_{\text{batch}} \ge k$), it safely commits and dynamically registers into the trie.
+
+### 11.4 Transactional Atomicity & Relational Foreign-Key Constraints
+In relational enterprise workloads (e.g. Oracle, PostgreSQL), batches can contain interrelated records across parent and child tables (such as clinical encounters and associated lab observations, or orders and order items):
+* **The Foreign Key Orphan Risk:** If a batch is split row-by-row, an approved child record might commit to production while its parent record is quarantined (or vice versa), violating database referential integrity constraints.
+* **Dual Quarantine Strategy (`ROW_LEVEL_SPLIT` vs `ALL_OR_NOTHING`):**
+  * `ROW_LEVEL_SPLIT` (Default): Evaluates each row independently; approved rows commit immediately while non-compliant rows divert to quarantine. Optimized for independent event streams and log feeds.
+  * `ALL_OR_NOTHING`: If ANY row within a transaction batch fails $k$-anonymity admission gating, the entire batch is diverted to quarantine or rolled back atomically. Guarantees relational transaction integrity for ACID-compliant databases.
+
+### 11.5 Canonical Quasi-Identifier Sanitization & Normalization
+Weakly typed ingestion channels (e.g., CSV feeds or JSON webhooks) frequently exhibit representation drift across quasi-identifiers:
+* **The Fragmentation Risk:** Inconsistent formatting (e.g., ZIP code `"02138"` arriving as numeric integer `2138`, or gender arriving as `"Male"` vs `"male"` vs `"MALE"`) causes records of the same true demographic cohort to map to disparate paths, artificially inflating singleton rates.
+* **Pre-Gating Ingestion Sanitization:** Before Morton coordinate transformation or Trie traversal, Aegis applies canonical normalization:
+  * String trimming (`strip()`) and uniform lowercase folding (`to_lowercase()`).
+  * Fixed-width zero-padding for numeric strings according to policy rules (e.g., 5-digit ZIP codes: `pad_start(5, '0')`).
+  * IEEE 754 floating-point sanitation (`NaN` mapped to `<NULL>`, infinities clamped to domain bounds).
+
 ---
 
 ## 12. Human-Engineered Code Standards
