@@ -1,5 +1,5 @@
 # Project Aegis: System Requirements Specification
-**Document Version:** 2.0.0  
+**Document Version:** 2.2.0  
 **Classification:** Engineering Design & Implementation Specification  
 **Target Repository:** `/home/pavan/aegis`  
 **Distribution:** Internal Engineering / Prototype Implementation  
@@ -457,7 +457,23 @@ To prevent side-channel timing attacks where an external attacker measures micro
 
 ---
 
-## 11. Human-Engineered Code Standards
+## 11. Edge Case Handling: NULL Semantics & GDPR Privacy Erosion
+
+### 11.1 Missing Value & NULL Semantics
+In real-world ingestion pipelines, quasi-identifier fields may arrive with `NULL`, `None`, or empty values:
+* **The Wildcard Attack Vector:** If `NULL` is treated as a wildcard ("matches any historical value"), an adversary could craft a malicious probe with all `NULL`s to query or leak general demographic density. Conversely, treating `NULL` as a universal match falsely inflates counts ($FN > 0$).
+* **Explicit Missing Token (`<NULL>`):** Aegis treats `NULL` and `NaN` as a distinct, reserved categorical token (`<NULL>`). A record with `(age=30, zip=NULL)` matches *only* historical records with `(age=30, zip=NULL)`.
+* **Mandatory Anchor Quasi-Identifiers:** Policies can designate non-nullable "Anchor Quasi-Identifiers" (e.g. `age`, `zip_code`). If an anchor attribute is missing, the record is immediately quarantined under `MissingAnchorQIError`, preventing low-entropy bypasses.
+
+### 11.2 Deletions & GDPR Privacy Erosion
+When records are purged from the database due to GDPR "Right to be Forgotten", CCPA data deletion requests, or upstream corrections:
+* **Historical Count Depletion:** A historical cohort that previously satisfied $k = 5$ may drop to $c = 4$ after a record deletion. If unmonitored, the remaining 4 individuals in the production database become non-compliant singletons/sub-threshold clusters.
+* **Dynamic $O(d)$ Trie Decrement (`retract_record`):** Aegis provides a retraction hook for database CDC delete triggers and `DELETE` events. The prefix trie traverses the quasi-identifier path in $O(d)$ time and decrements the leaf count.
+* **Erosion Alerting (`ErosionWarning`):** If a deletion drops an existing cohort below $k$ ($c_{\text{surviving}} < k$), Aegis raises an `ErosionWarning` and logs the impacted quasi-identifier tuple to the audit ledger, alerting data stewards to either generalize or pseudonymize the remaining records.
+
+---
+
+## 12. Human-Engineered Code Standards
 
 All code generated for Aegis must adhere to senior-software-engineer production standards:
 
@@ -474,7 +490,7 @@ All code generated for Aegis must adhere to senior-software-engineer production 
 
 ---
 
-## 12. Operational Command-Line Interface (`aegis.cli`)
+## 13. Operational Command-Line Interface (`aegis.cli`)
 
 Aegis provides a clean terminal CLI suite for automated pipeline checks and audits:
 
@@ -493,7 +509,7 @@ Aegis provides a clean terminal CLI suite for automated pipeline checks and audi
 
 ---
 
-## 13. Automated Test Suite Specification
+## 14. Automated Test Suite Specification
 
 The test suite must be implemented under `tests/` using `pytest`:
 
