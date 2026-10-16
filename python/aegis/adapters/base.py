@@ -86,6 +86,10 @@ class StorageAdapter(ABC):
     def close(self) -> None:
         """Close connection or release storage resources."""
 
+    def prepare(self) -> None:
+        """Prepare tables, schemas, or metadata required by the adapter."""
+        pass
+
     def __enter__(self) -> StorageAdapter:
         self.connect()
         return self
