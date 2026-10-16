@@ -41,8 +41,19 @@ class ScrubVerificationError(AegisError):
     """Raised when identifier scrub checks fail (direct PII patterns or token format mismatch)."""
 
     def __init__(self, failures: list[tuple[str, str, int]]) -> None:
-        super().__init__(f"Scrub verification failed with {len(failures)} issue(s)")
+        first_detail = ""
+        if failures:
+            first_detail = f": {failures[0][0]} failed {failures[0][1]} (count: {failures[0][2]})"
+        super().__init__(f"Scrub verification failed with {len(failures)} issue(s){first_detail}")
         self.failures = failures
+        if failures:
+            self.column = failures[0][0]
+            self.check = failures[0][1]
+            self.count = failures[0][2]
+        else:
+            self.column = ""
+            self.check = ""
+            self.count = 0
 
 
 class BatchRejectedError(AegisError):
