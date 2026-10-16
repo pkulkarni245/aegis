@@ -4,11 +4,13 @@
 
 pub mod error;
 pub mod ingest;
+pub mod normalize;
 pub mod policy;
 pub mod value;
 
 pub use error::CoreError;
 pub use ingest::{ingest_array_column, ingest_record_batch, IngestedBatch};
+pub use normalize::{normalize_string, normalize_value};
 pub use policy::{
     compute_policy_hash, compute_schema_signature, parse_and_validate_policy,
     validate_policy_semantics, Policy, QiType, SubjectModel,
