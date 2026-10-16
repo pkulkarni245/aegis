@@ -1,0 +1,23 @@
+policy_version: 1.0.0
+status: draft
+table:
+  adapter: memory
+  name: events_table
+mode: SHADOW
+k: 2
+subject_model: EVENT
+event_attestation:
+  attested_by: auditor@example.com
+  attested_at: '2026-10-15T12:00:00Z'
+  reason: Each row is an independent observation event
+quasi_identifiers:
+- column: category
+  type: string
+anchors: []
+identifiers: []
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

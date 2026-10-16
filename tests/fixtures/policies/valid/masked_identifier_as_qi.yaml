@@ -1,0 +1,23 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: masked_table
+mode: SHADOW
+k: 2
+subject_model: ENTITY
+entity_key: id_raw
+quasi_identifiers:
+- column: id_raw
+  type: string
+anchors: []
+identifiers:
+- column: id_raw
+  form: MASKED
+  masked_handling: QUASI_IDENTIFIER
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

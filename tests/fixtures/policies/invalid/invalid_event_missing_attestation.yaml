@@ -1,0 +1,19 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: test_table
+mode: SHADOW
+k: 2
+subject_model: EVENT
+quasi_identifiers:
+- column: age
+  type: integer
+anchors: []
+identifiers: []
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

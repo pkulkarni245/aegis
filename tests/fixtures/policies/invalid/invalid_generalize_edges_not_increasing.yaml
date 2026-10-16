@@ -1,0 +1,28 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: test_table
+mode: SHADOW
+k: 2
+subject_model: EVENT
+event_attestation:
+  attested_by: steward@example.com
+  attested_at: '2026-10-16T08:00:00Z'
+  reason: test
+quasi_identifiers:
+- column: age
+  type: integer
+  generalize:
+    edges:
+    - 10.0
+    - 5.0
+    - 20.0
+anchors: []
+identifiers: []
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

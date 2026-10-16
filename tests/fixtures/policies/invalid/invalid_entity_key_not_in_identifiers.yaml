@@ -1,0 +1,22 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: test_table
+mode: SHADOW
+k: 2
+subject_model: ENTITY
+entity_key: non_existent_key
+quasi_identifiers:
+- column: age
+  type: integer
+anchors: []
+identifiers:
+- column: real_id
+  form: REMOVED
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

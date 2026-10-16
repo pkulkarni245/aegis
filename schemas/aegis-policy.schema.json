@@ -1,0 +1,437 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aegis.dev/schemas/aegis-policy.schema.json",
+  "title": "AegisPolicy",
+  "description": "Schema definition for Aegis continuous k-anonymity policy specification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "policy_version",
+    "status",
+    "table",
+    "integration_mode",
+    "mode",
+    "k",
+    "subject_model",
+    "quasi_identifiers",
+    "identifiers",
+    "operational_columns",
+    "sensitive_columns"
+  ],
+  "properties": {
+    "policy_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "approved"]
+    },
+    "table": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["adapter", "name"],
+      "properties": {
+        "adapter": {
+          "type": "string",
+          "enum": ["memory", "duckdb", "delta", "iceberg", "oracle"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        }
+      }
+    },
+    "integration_mode": {
+      "type": "string",
+      "enum": ["SDK", "ICEBERG_PROXY", "ORACLE_CLIENT", "ORACLE_CALLOUT", "MONITOR"]
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["SHADOW", "ENFORCE"]
+    },
+    "enforcement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strict_enforcement"],
+      "properties": {
+        "approved_by": {
+          "type": ["string", "null"]
+        },
+        "approved_at": {
+          "type": ["string", "null"]
+        },
+        "strict_enforcement": {
+          "type": "boolean"
+        }
+      }
+    },
+    "k": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "subject_model": {
+      "type": "string",
+      "enum": ["ENTITY", "EVENT"]
+    },
+    "entity_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "event_attestation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attested_by", "attested_at", "reason"],
+      "properties": {
+        "attested_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attested_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "quasi_identifiers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["column", "type"],
+        "properties": {
+          "column": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string", "integer", "float", "decimal", "date", "timestamp", "boolean",
+              "String", "Integer", "Float", "Decimal", "Date", "Timestamp", "Boolean"
+            ]
+          },
+          "normalize": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "case": {
+                "type": "string",
+                "enum": ["fold", "preserve"]
+              },
+              "unicode": {
+                "type": "string",
+                "enum": ["nfc", "nfkc"]
+              },
+              "collapse_whitespace": {
+                "type": "boolean"
+              },
+              "zero_pad": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "generalize": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "bin_width": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "origin": {
+                "type": "number"
+              },
+              "edges": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "type": "number" }
+              },
+              "round_decimals": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "top_code": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["at"],
+                "properties": {
+                  "at": { "type": "number" }
+                }
+              },
+              "bottom_code": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["at"],
+                "properties": {
+                  "at": { "type": "number" }
+                }
+              },
+              "truncate": {
+                "type": "string",
+                "enum": ["hour", "day", "month", "quarter", "year"]
+              },
+              "prefix": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "value_map": {
+                "type": "object"
+              },
+              "unmapped": {
+                "type": "string",
+                "enum": ["OUT_OF_DOMAIN", "keep"]
+              }
+            }
+          },
+          "decimal_scale": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 38
+          }
+        }
+      }
+    },
+    "anchors": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "identifiers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["column", "form"],
+        "properties": {
+          "column": {
+            "type": "string",
+            "minLength": 1
+          },
+          "form": {
+            "type": "string",
+            "enum": ["DIRECT_REMOVED", "REMOVED", "MASKED", "KEYED_TOKEN", "UNKEYED_HASH"]
+          },
+          "subject": {
+            "type": ["string", "boolean"]
+          },
+          "format": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "regex": { "type": "string" },
+              "prefix": { "type": "string" },
+              "length": { "type": "integer", "minimum": 1 },
+              "alphabet": {
+                "type": "string",
+                "enum": ["hex", "HEX", "base32", "base64url", "alnum"]
+              }
+            }
+          },
+          "tokenizer": { "type": "string" },
+          "key_custodian": { "type": "string" },
+          "attested_by": { "type": "string" },
+          "attested_at": { "type": "string" },
+          "raw_patterns": {
+            "oneOf": [
+              { "type": "string", "enum": ["default", "none"] },
+              {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    { "type": "string" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["name", "regex"],
+                      "properties": {
+                        "name": { "type": "string" },
+                        "regex": { "type": "string" }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "justification": { "type": "string" },
+          "masked_handling": {
+            "type": "string",
+            "enum": ["QUASI_IDENTIFIER", "IGNORE"]
+          }
+        }
+      }
+    },
+    "operational_columns": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "sensitive_columns": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "transaction_mode": {
+      "type": "string",
+      "enum": ["ROW_LEVEL_SPLIT", "ALL_OR_NOTHING"]
+    },
+    "all_or_nothing_action": {
+      "type": "string",
+      "enum": ["QUARANTINE", "REJECT"]
+    },
+    "quarantine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "namespace", "retention_days"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["AUGMENTED", "JSON_BLOB"]
+        },
+        "namespace": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "deletion_consistency": {
+      "type": "string",
+      "enum": ["STRICT", "EVENTUAL"]
+    },
+    "max_lag_seconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stage1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "cliques"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "cliques": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": { "type": "string" }
+          }
+        },
+        "cross_check": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["sampled", "always", "off"]
+            },
+            "rate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "cluster_writes": { "type": "boolean" },
+        "refresh_seconds": { "type": "number", "minimum": 1 },
+        "refresh_commits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_memory_mb": { "type": "integer", "minimum": 16 },
+        "spool_max_mb": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval_seconds": { "type": "integer", "minimum": 1 },
+        "every_admitted_rows": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "reconciler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["period_seconds"],
+      "properties": {
+        "period_seconds": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "monitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["watermark_column", "poll_seconds"],
+      "properties": {
+        "watermark_column": { "type": "string" },
+        "poll_seconds": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "subject_model": { "const": "ENTITY" } }
+      },
+      "then": {
+        "required": ["entity_key"]
+      }
+    },
+    {
+      "if": {
+        "properties": { "subject_model": { "const": "EVENT" } }
+      },
+      "then": {
+        "required": ["event_attestation"]
+      }
+    },
+    {
+      "if": {
+        "properties": { "mode": { "const": "ENFORCE" } }
+      },
+      "then": {
+        "properties": {
+          "status": { "const": "approved" },
+          "enforcement": {
+            "properties": {
+              "approved_by": { "type": "string", "minLength": 1 },
+              "approved_at": { "type": "string", "minLength": 1 }
+            },
+            "required": ["approved_by", "approved_at"]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "integration_mode": { "const": "MONITOR" } }
+      },
+      "then": {
+        "properties": {
+          "mode": { "const": "SHADOW" }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: stage1_disabled_table
+mode: SHADOW
+k: 4
+subject_model: EVENT
+event_attestation:
+  attested_by: steward@example.com
+  attested_at: '2026-10-16T08:00:00Z'
+  reason: Event table without Stage 1 spatial gate
+quasi_identifiers:
+- column: age
+  type: integer
+- column: income
+  type: float
+anchors: []
+identifiers: []
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: false
+  cliques: []
+integration_mode: SDK

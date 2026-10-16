@@ -1,0 +1,80 @@
+policy_version: "1.0.0"
+status: "approved"
+table:
+  adapter: "duckdb"
+  database: "warehouse.duckdb"
+  name: "clinical_encounters"
+integration_mode: "SDK"
+mode: "SHADOW"
+enforcement:
+  approved_by: null
+  approved_at: null
+  strict_enforcement: true
+k: 5
+subject_model: "ENTITY"
+entity_key: "patient_token"
+quasi_identifiers:
+  - column: "sex"
+    type: "string"
+    normalize:
+      case: "fold"
+  - column: "age"
+    type: "integer"
+    generalize:
+      bin_width: 5.0
+      origin: 0.0
+      top_code:
+        at: 90.0
+  - column: "zip_code"
+    type: "string"
+    normalize:
+      zero_pad: 5
+  - column: "admission_date"
+    type: "date"
+  - column: "hours_per_week"
+    type: "integer"
+anchors:
+  - "age"
+  - "zip_code"
+identifiers:
+  - column: "patient_token"
+    form: "KEYED_TOKEN"
+    subject: true
+    format:
+      regex: "^pt_[0-9a-f]{32}$"
+    tokenizer: "hospital-tokenization-service"
+    key_custodian: "security-operations"
+    attested_by: "data.steward@example.org"
+    attested_at: "2026-10-15T09:00:00Z"
+    raw_patterns: "default"
+  - column: "mrn"
+    form: "REMOVED"
+operational_columns:
+  - "ingested_at"
+  - "etl_batch_id"
+  - "_aegis_batch_id"
+sensitive_columns:
+  - "diagnosis_code"
+  - "lab_result"
+transaction_mode: "ROW_LEVEL_SPLIT"
+all_or_nothing_action: "QUARANTINE"
+quarantine:
+  mode: "AUGMENTED"
+  namespace: "aegis_quarantine"
+  retention_days: 90
+deletion_consistency: "STRICT"
+stage1:
+  enabled: true
+  cliques:
+    - ["age", "hours_per_week"]
+    - ["admission_date"]
+  cross_check:
+    mode: "sampled"
+    rate: 0.01
+  cluster_writes: false
+limits:
+  max_memory_mb: 512
+  spool_max_mb: 4096
+snapshot:
+  interval_seconds: 60
+  every_admitted_rows: 100000

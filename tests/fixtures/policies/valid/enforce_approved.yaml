@@ -1,0 +1,29 @@
+policy_version: 1.0.0
+status: approved
+table:
+  adapter: memory
+  name: enforce_table
+mode: ENFORCE
+enforcement:
+  approved_by: chief.compliance.officer@example.com
+  approved_at: '2026-10-16T08:00:00Z'
+  strict_enforcement: true
+k: 3
+subject_model: EVENT
+event_attestation:
+  attested_by: steward@example.com
+  attested_at: '2026-10-16T08:00:00Z'
+  reason: Event table with strict enforcement
+quasi_identifiers:
+- column: sensor_id
+  type: integer
+anchors:
+- sensor_id
+identifiers: []
+operational_columns: []
+sensitive_columns: []
+stage1:
+  enabled: true
+  cliques:
+  - - sensor_id
+integration_mode: SDK
