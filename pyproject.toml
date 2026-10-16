@@ -43,6 +43,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = [
     "external: tests requiring external services",
     "slow: long-running benchmarks or stress tests",
