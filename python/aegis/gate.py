@@ -703,9 +703,7 @@ class AegisGate:
             elapsed_seconds=plan.elapsed_seconds,
         )
 
-    def reconcile(
-        self, candidates: Sequence[str] | None = None
-    ) -> list[AdmissionResult]:
+    def reconcile(self, candidates: Sequence[str] | None = None) -> list[AdmissionResult]:
         """Trigger reconciliation of candidate classes (or all classes) immediately."""
         if not self._is_open or self.engine is None:
             return []

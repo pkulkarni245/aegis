@@ -147,9 +147,9 @@ class AegisMetricsCollector:
         )
         buckets: list[tuple[str, float]] = []
         for b in HISTOGRAM_BUCKETS:
-            key = f"aegis_batch_evaluation_seconds_bucket{{le=\"{b}\"}}"
+            key = f'aegis_batch_evaluation_seconds_bucket{{le="{b}"}}'
             buckets.append((str(b), m.get(key, 0.0)))
-        inf_key = "aegis_batch_evaluation_seconds_bucket{le=\"+Inf\"}"
+        inf_key = 'aegis_batch_evaluation_seconds_bucket{le="+Inf"}'
         buckets.append(("+Inf", m.get(inf_key, m.get("aegis_batch_evaluation_seconds_count", 0.0))))
         h_sum = m.get("aegis_batch_evaluation_seconds_sum", 0.0)
         h_eval.add_metric(base_labels, buckets, sum_value=h_sum)

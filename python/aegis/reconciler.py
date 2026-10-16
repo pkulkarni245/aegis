@@ -53,8 +53,7 @@ def unpack_quarantined_table(
         # JSON_BLOB layout: unpack payload_json into target_schema fields
         col_names = [f.name for f in target_schema if f.name not in AUDIT_COLUMNS]
         payloads: list[dict[str, Any]] = [
-            json.loads(p.as_py()) if p.as_py() is not None else {}
-            for p in q_tbl["payload_json"]
+            json.loads(p.as_py()) if p.as_py() is not None else {} for p in q_tbl["payload_json"]
         ]
         col_arrays = []
         for name in col_names:
@@ -248,9 +247,7 @@ class Reconciler:
             elapsed_seconds=plan.elapsed_seconds,
         )
 
-    def reconcile(
-        self, candidates: Sequence[str] | None = None
-    ) -> list[AdmissionResult]:
+    def reconcile(self, candidates: Sequence[str] | None = None) -> list[AdmissionResult]:
         """Check release condition for candidate classes and release them."""
         if self.gate.engine is None:
             return []

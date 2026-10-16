@@ -264,11 +264,13 @@ def cmd_shadow_report(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
                 masked_vals = {qis[i]: "***" for i in range(len(qis))}
                 raw_repr = str(tuple(r[:-1]))
                 class_hash = hashlib.sha256(raw_repr.encode("utf-8")).hexdigest()[:16]
-                top_classes.append({
-                    "class": masked_vals,
-                    "class_hash": class_hash,
-                    "count": cnt,
-                })
+                top_classes.append(
+                    {
+                        "class": masked_vals,
+                        "class_hash": class_hash,
+                        "count": cnt,
+                    }
+                )
 
         suggestions = compute_coarsening_suggestions(
             con,
@@ -313,12 +315,14 @@ def cmd_benchmark(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     genders = ["M" if i % 2 == 0 else "F" for i in range(rows_count)]
     icd = [f"A{(i % 20):02d}" for i in range(rows_count)]
 
-    schema = pa.schema([
-        ("age", pa.int64()),
-        ("zip", pa.string()),
-        ("gender", pa.string()),
-        ("icd", pa.string()),
-    ])
+    schema = pa.schema(
+        [
+            ("age", pa.int64()),
+            ("zip", pa.string()),
+            ("gender", pa.string()),
+            ("icd", pa.string()),
+        ]
+    )
     tbl = pa.table({"age": ages, "zip": zips, "gender": genders, "icd": icd}, schema=schema)
 
     policy_dict = {

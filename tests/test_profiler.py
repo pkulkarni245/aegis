@@ -353,8 +353,8 @@ def test_quarantine_rate_estimates_match_brute_force() -> None:
     )
     rows = (
         [{"age": 30, "zip": "10001", "row_id": f"r_{i}", "diagnosis": "x"} for i in range(6)]
-        + [{"age": 40, "zip": "20002", "row_id": f"r_{i+6}", "diagnosis": "y"} for i in range(2)]
-        + [{"age": 50, "zip": "30003", "row_id": f"r_{i+8}", "diagnosis": "z"} for i in range(2)]
+        + [{"age": 40, "zip": "20002", "row_id": f"r_{i + 6}", "diagnosis": "y"} for i in range(2)]
+        + [{"age": 50, "zip": "30003", "row_id": f"r_{i + 8}", "diagnosis": "z"} for i in range(2)]
     )
     tbl = pa.Table.from_pylist(rows, schema=schema)
     adapter = MemoryAdapter(schema=schema)

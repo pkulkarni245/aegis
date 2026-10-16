@@ -89,7 +89,7 @@ def estimate_quarantine_rate(
     select_items = []
     for c in qi_columns:
         if c in replacements:
-            select_items.append(f"{replacements[c]} AS \"{c}\"")
+            select_items.append(f'{replacements[c]} AS "{c}"')
         else:
             select_items.append(f'"{c}"')
 
@@ -97,7 +97,7 @@ def estimate_quarantine_rate(
 
     if subject_model == "ENTITY" and entity_key:
         inner_query = (
-            f"SELECT {select_str}, count(DISTINCT \"{entity_key}\") AS c, count(*) AS num_rows "
+            f'SELECT {select_str}, count(DISTINCT "{entity_key}") AS c, count(*) AS num_rows '
             f"FROM {table_view} GROUP BY ALL"
         )
     else:

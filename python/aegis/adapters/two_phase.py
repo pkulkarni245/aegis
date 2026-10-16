@@ -117,13 +117,15 @@ class TwoPhaseAdapter(StorageAdapter):
         pass
 
     def stage1_bounds(self, columns: Sequence[str]) -> Stage1Bounds:
-        empty_schema = pa.schema([
-            pa.field("clique_index", pa.int32()),
-            pa.field("unit_index", pa.int32()),
-            pa.field("morton_min", pa.uint64()),
-            pa.field("morton_max", pa.uint64()),
-            pa.field("row_count", pa.int64()),
-        ])
+        empty_schema = pa.schema(
+            [
+                pa.field("clique_index", pa.int32()),
+                pa.field("unit_index", pa.int32()),
+                pa.field("morton_min", pa.uint64()),
+                pa.field("morton_max", pa.uint64()),
+                pa.field("row_count", pa.int64()),
+            ]
+        )
         return Stage1Bounds(
             watermark=self.current_watermark(),
             table=pa.Table.from_batches([], schema=empty_schema),
@@ -272,10 +274,7 @@ class TwoPhaseAdapter(StorageAdapter):
         non_audit_cols = [c for c in quarantined_batch.schema.names if c not in AUDIT_COLUMNS]
         payload_strings = []
         for r in range(quarantined_batch.num_rows):
-            row_dict = {
-                col: quarantined_batch.column(col)[r].as_py()
-                for col in non_audit_cols
-            }
+            row_dict = {col: quarantined_batch.column(col)[r].as_py() for col in non_audit_cols}
             payload_strings.append(json.dumps(row_dict))
 
         fields = list(audit_fields)

@@ -53,9 +53,7 @@ def discretize_column(col: pa.Array, num_bins: int = 32) -> np.ndarray:
     if pa.types.is_boolean(col.type):
         vals = col.to_numpy(zero_copy_only=False)[valid_mask].astype(np.float64)
     elif (
-        pa.types.is_date(col.type)
-        or pa.types.is_timestamp(col.type)
-        or pa.types.is_time(col.type)
+        pa.types.is_date(col.type) or pa.types.is_timestamp(col.type) or pa.types.is_time(col.type)
     ):
         # Cast to int64 epoch
         int_col = col.cast(pa.int64())
@@ -208,7 +206,7 @@ def compute_clique_cover(
                 nmi_mj = nmi_map.get((eligible_qis[m], eligible_qis[j]), 0.0)
                 score = min(nmi_mi, nmi_mj)
                 if score >= 0.1:
-                    is_uncovered = (m in uncovered)
+                    is_uncovered = m in uncovered
                     # Sort key: is_uncovered desc, score desc, m asc
                     candidates_3rd.append((is_uncovered, score, m))
 

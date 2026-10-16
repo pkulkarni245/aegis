@@ -93,9 +93,7 @@ def _make_event_batch(
 
 @pytest.mark.parametrize("adapter_type", ["memory", "duckdb"])
 @pytest.mark.parametrize("q_mode", ["AUGMENTED", "JSON_BLOB"])
-def test_scenario_s4_concurrent_siblings(
-    tmp_path: Path, adapter_type: str, q_mode: str
-) -> None:
+def test_scenario_s4_concurrent_siblings(tmp_path: Path, adapter_type: str, q_mode: str) -> None:
     """Scenario S4: Two concurrent threads submit 3 and 2 rows of a new class (k = 5).
 
     Both are quarantined, then released by the reconciler into the protected table.

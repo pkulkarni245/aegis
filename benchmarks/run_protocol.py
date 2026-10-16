@@ -109,18 +109,31 @@ def generate_uci_adult_dataset(num_rows: int = 32_561) -> pa.Table:
     random.seed(42)
 
     workclasses = [
-        "Private", "Self-emp-not-inc", "Self-emp-inc", "Federal-gov", "Local-gov", "State-gov"
+        "Private",
+        "Self-emp-not-inc",
+        "Self-emp-inc",
+        "Federal-gov",
+        "Local-gov",
+        "State-gov",
     ]
     educations = [
-        "Bachelors", "Some-college", "11th", "HS-grad", "Prof-school",
-        "Assoc-acdm", "Masters", "Doctorate",
+        "Bachelors",
+        "Some-college",
+        "11th",
+        "HS-grad",
+        "Prof-school",
+        "Assoc-acdm",
+        "Masters",
+        "Doctorate",
     ]
-    marital_statuses = [
-        "Married-civ-spouse", "Divorced", "Never-married", "Separated", "Widowed"
-    ]
+    marital_statuses = ["Married-civ-spouse", "Divorced", "Never-married", "Separated", "Widowed"]
     occupations = [
-        "Tech-support", "Craft-repair", "Other-service",
-        "Sales", "Exec-managerial", "Prof-specialty",
+        "Tech-support",
+        "Craft-repair",
+        "Other-service",
+        "Sales",
+        "Exec-managerial",
+        "Prof-specialty",
     ]
     races = ["White", "Black", "Asian-Pac-Islander", "Amer-Indian-Eskimo", "Other"]
     sexes = ["Male", "Female"]
@@ -129,29 +142,31 @@ def generate_uci_adult_dataset(num_rows: int = 32_561) -> pa.Table:
     hours = np.clip(np.random.normal(40, 10, size=num_rows), 10, 80).astype(np.int64)
     edu_nums = np.random.randint(1, 16, size=num_rows, dtype=np.int64)
 
-    return pa.table({
-        "age": pa.array(ages, type=pa.int64()),
-        "workclass": pa.array(
-            [random.choice(workclasses) for _ in range(num_rows)], type=pa.string()
-        ),
-        "education": pa.array(
-            [random.choice(educations) for _ in range(num_rows)], type=pa.string()
-        ),
-        "education_num": pa.array(edu_nums, type=pa.int64()),
-        "marital_status": pa.array(
-            [random.choice(marital_statuses) for _ in range(num_rows)], type=pa.string()
-        ),
-        "occupation": pa.array(
-            [random.choice(occupations) for _ in range(num_rows)], type=pa.string()
-        ),
-        "race": pa.array([random.choice(races) for _ in range(num_rows)], type=pa.string()),
-        "sex": pa.array([random.choice(sexes) for _ in range(num_rows)], type=pa.string()),
-        "hours_per_week": pa.array(hours, type=pa.int64()),
-        "subject_token": pa.array([f"adult_{i}" for i in range(num_rows)], type=pa.string()),
-        "diagnosis": pa.array(
-            ["income_gt_50k" if a > 35 else "income_le_50k" for a in ages], type=pa.string()
-        ),
-    })
+    return pa.table(
+        {
+            "age": pa.array(ages, type=pa.int64()),
+            "workclass": pa.array(
+                [random.choice(workclasses) for _ in range(num_rows)], type=pa.string()
+            ),
+            "education": pa.array(
+                [random.choice(educations) for _ in range(num_rows)], type=pa.string()
+            ),
+            "education_num": pa.array(edu_nums, type=pa.int64()),
+            "marital_status": pa.array(
+                [random.choice(marital_statuses) for _ in range(num_rows)], type=pa.string()
+            ),
+            "occupation": pa.array(
+                [random.choice(occupations) for _ in range(num_rows)], type=pa.string()
+            ),
+            "race": pa.array([random.choice(races) for _ in range(num_rows)], type=pa.string()),
+            "sex": pa.array([random.choice(sexes) for _ in range(num_rows)], type=pa.string()),
+            "hours_per_week": pa.array(hours, type=pa.int64()),
+            "subject_token": pa.array([f"adult_{i}" for i in range(num_rows)], type=pa.string()),
+            "diagnosis": pa.array(
+                ["income_gt_50k" if a > 35 else "income_le_50k" for a in ages], type=pa.string()
+            ),
+        }
+    )
 
 
 def generate_uci_diabetes_dataset(num_rows: int = 101_766) -> pa.Table:
@@ -166,16 +181,18 @@ def generate_uci_diabetes_dataset(num_rows: int = 101_766) -> pa.Table:
     num_medications = np.random.randint(1, 40, size=num_rows, dtype=np.int64)
     number_diagnoses = np.random.randint(1, 16, size=num_rows, dtype=np.int64)
 
-    return pa.table({
-        "age": pa.array(ages, type=pa.int64()),
-        "time_in_hospital": pa.array(time_in_hospital, type=pa.int64()),
-        "num_lab_procedures": pa.array(num_lab_procedures, type=pa.int64()),
-        "num_procedures": pa.array(num_procedures, type=pa.int64()),
-        "num_medications": pa.array(num_medications, type=pa.int64()),
-        "number_diagnoses": pa.array(number_diagnoses, type=pa.int64()),
-        "subject_token": pa.array([f"patient_{i}" for i in range(num_rows)], type=pa.string()),
-        "diagnosis": pa.array([f"icd9_{i % 20}" for i in range(num_rows)], type=pa.string()),
-    })
+    return pa.table(
+        {
+            "age": pa.array(ages, type=pa.int64()),
+            "time_in_hospital": pa.array(time_in_hospital, type=pa.int64()),
+            "num_lab_procedures": pa.array(num_lab_procedures, type=pa.int64()),
+            "num_procedures": pa.array(num_procedures, type=pa.int64()),
+            "num_medications": pa.array(num_medications, type=pa.int64()),
+            "number_diagnoses": pa.array(number_diagnoses, type=pa.int64()),
+            "subject_token": pa.array([f"patient_{i}" for i in range(num_rows)], type=pa.string()),
+            "diagnosis": pa.array([f"icd9_{i % 20}" for i in range(num_rows)], type=pa.string()),
+        }
+    )
 
 
 def generate_nyc_taxi_dataset(num_rows: int = 100_000) -> pa.Table:
@@ -185,9 +202,7 @@ def generate_nyc_taxi_dataset(num_rows: int = 100_000) -> pa.Table:
 
     pu_locations = np.random.randint(1, 265, size=num_rows, dtype=np.int64)
     do_locations = np.random.randint(1, 265, size=num_rows, dtype=np.int64)
-    rate_codes = np.random.choice(
-        [1, 2, 3, 4, 5], size=num_rows, p=[0.90, 0.04, 0.02, 0.02, 0.02]
-    )
+    rate_codes = np.random.choice([1, 2, 3, 4, 5], size=num_rows, p=[0.90, 0.04, 0.02, 0.02, 0.02])
     passengers = np.random.choice(
         [1, 2, 3, 4, 5, 6], size=num_rows, p=[0.70, 0.15, 0.05, 0.04, 0.03, 0.03]
     )
@@ -197,17 +212,19 @@ def generate_nyc_taxi_dataset(num_rows: int = 100_000) -> pa.Table:
     )
     pickup_hours = np.random.randint(0, 24, size=num_rows, dtype=np.int64)
 
-    return pa.table({
-        "PULocationID": pa.array(pu_locations, type=pa.int64()),
-        "DOLocationID": pa.array(do_locations, type=pa.int64()),
-        "RatecodeID": pa.array(rate_codes, type=pa.int64()),
-        "passenger_count": pa.array(passengers, type=pa.int64()),
-        "payment_type": pa.array(payments, type=pa.int64()),
-        "dist_tier": pa.array(dist_tiers, type=pa.int64()),
-        "pickup_hour": pa.array(pickup_hours, type=pa.int64()),
-        "subject_token": pa.array([f"ride_{i}" for i in range(num_rows)], type=pa.string()),
-        "diagnosis": pa.array(["fare_ok"] * num_rows, type=pa.string()),
-    })
+    return pa.table(
+        {
+            "PULocationID": pa.array(pu_locations, type=pa.int64()),
+            "DOLocationID": pa.array(do_locations, type=pa.int64()),
+            "RatecodeID": pa.array(rate_codes, type=pa.int64()),
+            "passenger_count": pa.array(passengers, type=pa.int64()),
+            "payment_type": pa.array(payments, type=pa.int64()),
+            "dist_tier": pa.array(dist_tiers, type=pa.int64()),
+            "pickup_hour": pa.array(pickup_hours, type=pa.int64()),
+            "subject_token": pa.array([f"ride_{i}" for i in range(num_rows)], type=pa.string()),
+            "diagnosis": pa.array(["fare_ok"] * num_rows, type=pa.string()),
+        }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -223,13 +240,11 @@ def make_policy_for_dataset(
 ) -> Policy:
     """Create valid Aegis Policy conforming to dataset schema."""
     qi_columns = [
-        col for col in table.column_names
+        col
+        for col in table.column_names
         if col not in ("subject_token", "diagnosis", "_aegis_batch_id")
     ]
-    numeric_qis = [
-        col for col in qi_columns
-        if pa.types.is_integer(table.schema.field(col).type)
-    ]
+    numeric_qis = [col for col in qi_columns if pa.types.is_integer(table.schema.field(col).type)]
     cliques = []
     if numeric_qis:
         for i in range(0, len(numeric_qis), 3):
@@ -257,9 +272,7 @@ def make_policy_for_dataset(
             {
                 "column": col,
                 "type": (
-                    "integer"
-                    if pa.types.is_integer(table.schema.field(col).type)
-                    else "string"
+                    "integer" if pa.types.is_integer(table.schema.field(col).type) else "string"
                 ),
             }
             for col in qi_columns
@@ -388,7 +401,8 @@ def benchmark_baselines(
 ) -> dict[str, Any]:
     """Execute baselines per AEG-PERF-007."""
     qi_cols = [
-        col for col in table.column_names
+        col
+        for col in table.column_names
         if col not in ("subject_token", "diagnosis", "_aegis_batch_id")
     ]
     con = duckdb.connect(":memory:")
@@ -482,11 +496,13 @@ def sweep_batch_sizes(table: pa.Table, policy: Policy) -> list[dict[str, Any]]:
     for sz in sizes:
         if sz <= table.num_rows:
             res = benchmark_trie_build_and_evaluation(table, policy, batch_size=sz)
-            results.append({
-                "batch_size": sz,
-                "throughput_rows_per_s": res["throughput_rows_per_s"],
-                "latency_p99_ms": res["latency_p99_ms"],
-            })
+            results.append(
+                {
+                    "batch_size": sz,
+                    "throughput_rows_per_s": res["throughput_rows_per_s"],
+                    "latency_p99_ms": res["latency_p99_ms"],
+                }
+            )
     return results
 
 
@@ -523,11 +539,13 @@ def sweep_threads(
         total_rows = num_th * iterations_per_th * eval_batch.num_rows
         th_throughput = total_rows / duration if duration > 0 else 0.0
 
-        results.append({
-            "threads": num_th,
-            "throughput_rows_per_s": round(th_throughput, 2),
-            "duration_seconds": round(duration, 4),
-        })
+        results.append(
+            {
+                "threads": num_th,
+                "throughput_rows_per_s": round(th_throughput, 2),
+                "duration_seconds": round(duration, 4),
+            }
+        )
 
     return results
 
@@ -682,8 +700,7 @@ def main() -> int:
         perf = ds_data["performance"]
         print(f"\nDataset: {ds_name} ({ds_data['rows_count']} rows, d={ds_data['d_dimensions']})")
         print(
-            f"  Trie Build:       {perf['build_time_seconds']} s "
-            f"({perf['classes_count']} classes)"
+            f"  Trie Build:       {perf['build_time_seconds']} s ({perf['classes_count']} classes)"
         )
         print(
             f"  Memory / Class:   {perf['bytes_per_class']} B/class "

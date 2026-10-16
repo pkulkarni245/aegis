@@ -50,9 +50,7 @@ SENSITIVE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-HEX_HASH_PATTERN = re.compile(
-    r"^([0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"
-)
+HEX_HASH_PATTERN = re.compile(r"^([0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 
 RAW_SSN_PATTERN = re.compile(r"^\d{3}-?\d{2}-?\d{4}$")
 RAW_EMAIL_PATTERN = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")

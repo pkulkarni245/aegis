@@ -61,9 +61,7 @@ def profile(
     stats = compute_sample_stats(sample_table)
 
     # 4. Classify columns and determine subject model (AEG-PRO-003, AEG-PRO-006)
-    classifications, subject_model, entity_key = classify_table(
-        catalogs, stats, sample_table
-    )
+    classifications, subject_model, entity_key = classify_table(catalogs, stats, sample_table)
 
     # 5. Propose Stage 1 cliques (AEG-PRO-007, AEG-SPA-003)
     qi_classifications = [c for c in classifications if c.category == "QI"]
@@ -79,9 +77,7 @@ def profile(
 
     if estimate_mode == "full":
         try:
-            req_cols = [
-                c.name for c in classifications if c.category in ("QI", "IDENTIFIER")
-            ]
+            req_cols = [c.name for c in classifications if c.category in ("QI", "IDENTIFIER")]
             _, reader = adapter.open_snapshot(req_cols)
             full_table = reader.read_all()
             total_rows = full_table.num_rows

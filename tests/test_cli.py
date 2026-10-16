@@ -119,20 +119,22 @@ def test_cli_profile_emits_files_mode_0600(
     out_policy = tmp_path / "draft_policy.json"
     out_report = tmp_path / "report.json"
 
-    code = main([
-        "profile",
-        "--source",
-        str(db_path),
-        "--table",
-        "patients",
-        "--out",
-        str(out_policy),
-        "--report-out",
-        str(out_report),
-        "--k",
-        "3",
-        "--json",
-    ])
+    code = main(
+        [
+            "profile",
+            "--source",
+            str(db_path),
+            "--table",
+            "patients",
+            "--out",
+            str(out_policy),
+            "--report-out",
+            str(out_report),
+            "--k",
+            "3",
+            "--json",
+        ]
+    )
     assert code == 0
     captured = json.loads(capsys.readouterr().out)
     assert captured["status"] == "draft"
@@ -168,9 +170,7 @@ def test_cli_policy_validate_success(
     assert "policy_hash" in captured
 
 
-def test_cli_policy_validate_failure(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_policy_validate_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """aegis policy validate exits 1 on schema violation."""
     bad_policy = tmp_path / "bad_policy.json"
     bad_policy.write_text(json.dumps({"policy_version": "1.0.0"}))
@@ -199,12 +199,14 @@ def test_cli_audit_compliant_candidates_exit_0(
     """aegis audit exits 0 when all candidates meet k against baseline."""
     _, policy_path = sample_duckdb
 
-    schema = pa.schema([
-        ("age", pa.int64()),
-        ("zip", pa.string()),
-        ("gender", pa.string()),
-        ("diagnosis", pa.string()),
-    ])
+    schema = pa.schema(
+        [
+            ("age", pa.int64()),
+            ("zip", pa.string()),
+            ("gender", pa.string()),
+            ("diagnosis", pa.string()),
+        ]
+    )
 
     # Baseline with 10 rows of (25, "10001", "F") -> class count >= 3
     baseline_tbl = pa.table(
@@ -232,16 +234,18 @@ def test_cli_audit_compliant_candidates_exit_0(
     cand_file = tmp_path / "candidates.parquet"
     pq.write_table(cand_tbl, cand_file)
 
-    code = main([
-        "audit",
-        "--baseline",
-        str(base_file),
-        "--candidates",
-        str(cand_file),
-        "--policy",
-        str(policy_path),
-        "--json",
-    ])
+    code = main(
+        [
+            "audit",
+            "--baseline",
+            str(base_file),
+            "--candidates",
+            str(cand_file),
+            "--policy",
+            str(policy_path),
+            "--json",
+        ]
+    )
     assert code == 0
     captured = json.loads(capsys.readouterr().out)
     assert captured["admitted"] == 2
@@ -255,12 +259,14 @@ def test_cli_audit_violating_candidates_exit_1(
     """aegis audit exits 1 when candidates would be quarantined."""
     _, policy_path = sample_duckdb
 
-    schema = pa.schema([
-        ("age", pa.int64()),
-        ("zip", pa.string()),
-        ("gender", pa.string()),
-        ("diagnosis", pa.string()),
-    ])
+    schema = pa.schema(
+        [
+            ("age", pa.int64()),
+            ("zip", pa.string()),
+            ("gender", pa.string()),
+            ("diagnosis", pa.string()),
+        ]
+    )
 
     # Empty baseline
     base_file = tmp_path / "baseline_empty.parquet"
@@ -277,16 +283,18 @@ def test_cli_audit_violating_candidates_exit_1(
         cand_file,
     )
 
-    code = main([
-        "audit",
-        "--baseline",
-        str(base_file),
-        "--candidates",
-        str(cand_file),
-        "--policy",
-        str(policy_path),
-        "--json",
-    ])
+    code = main(
+        [
+            "audit",
+            "--baseline",
+            str(base_file),
+            "--candidates",
+            str(cand_file),
+            "--policy",
+            str(policy_path),
+            "--json",
+        ]
+    )
     assert code == 1
     captured = json.loads(capsys.readouterr().out)
     assert captured["quarantined"] == 1
@@ -311,14 +319,16 @@ def test_cli_shadow_report_unauthorized_masks_classes(
     os.environ.pop("AEGIS_AUTH_TOKEN", None)
     os.environ.pop("AEGIS_ROLE", None)
 
-    code = main([
-        "shadow-report",
-        "--policy",
-        str(policy_path),
-        "--out",
-        str(out_file),
-        "--json",
-    ])
+    code = main(
+        [
+            "shadow-report",
+            "--policy",
+            str(policy_path),
+            "--out",
+            str(out_file),
+            "--json",
+        ]
+    )
     assert code == 0
     captured = json.loads(capsys.readouterr().out)
     assert captured["authorized_view"] is False
@@ -341,13 +351,15 @@ def test_cli_shadow_report_authorized_reveals_classes(
     """aegis shadow-report --authorized shows unmasked class values."""
     _, policy_path = sample_duckdb
 
-    code = main([
-        "shadow-report",
-        "--policy",
-        str(policy_path),
-        "--authorized",
-        "--json",
-    ])
+    code = main(
+        [
+            "shadow-report",
+            "--policy",
+            str(policy_path),
+            "--authorized",
+            "--json",
+        ]
+    )
     assert code == 0
     captured = json.loads(capsys.readouterr().out)
     assert captured["authorized_view"] is True
@@ -396,17 +408,19 @@ def test_cli_inspect_authorized_writes_nothing_mode_0600(
     _, policy_path = sample_duckdb
     out_file = tmp_path / "inspect_out.json"
 
-    code = main([
-        "inspect",
-        "--policy",
-        str(policy_path),
-        "--authorized",
-        "--limit",
-        "10",
-        "--out",
-        str(out_file),
-        "--json",
-    ])
+    code = main(
+        [
+            "inspect",
+            "--policy",
+            str(policy_path),
+            "--authorized",
+            "--limit",
+            "10",
+            "--out",
+            str(out_file),
+            "--json",
+        ]
+    )
     assert code == 0
     captured = json.loads(capsys.readouterr().out)
     assert "rows" in captured
@@ -491,43 +505,49 @@ def test_cli_quarantine_and_spool_drain(
     capsys.readouterr()  # Discard init stdout
 
     # Spool drain
-    code = main([
-        "spool",
-        "drain",
-        "--policy",
-        str(policy_path),
-        "--state-dir",
-        str(state_dir),
-        "--json",
-    ])
+    code = main(
+        [
+            "spool",
+            "drain",
+            "--policy",
+            str(policy_path),
+            "--state-dir",
+            str(state_dir),
+            "--json",
+        ]
+    )
     assert code == 0
     spool_out = json.loads(capsys.readouterr().out)
     assert "drained_batches" in spool_out
 
     # Quarantine drain
-    code = main([
-        "quarantine",
-        "drain",
-        "--policy",
-        str(policy_path),
-        "--state-dir",
-        str(state_dir),
-        "--json",
-    ])
+    code = main(
+        [
+            "quarantine",
+            "drain",
+            "--policy",
+            str(policy_path),
+            "--state-dir",
+            str(state_dir),
+            "--json",
+        ]
+    )
     assert code == 0
     q_out = json.loads(capsys.readouterr().out)
     assert "released_classes" in q_out
 
     # Quarantine reevaluate
-    code = main([
-        "quarantine",
-        "reevaluate",
-        "--policy",
-        str(policy_path),
-        "--state-dir",
-        str(state_dir),
-        "--json",
-    ])
+    code = main(
+        [
+            "quarantine",
+            "reevaluate",
+            "--policy",
+            str(policy_path),
+            "--state-dir",
+            str(state_dir),
+            "--json",
+        ]
+    )
     assert code == 0
     reeval_out = json.loads(capsys.readouterr().out)
     assert "batches_evaluated" in reeval_out

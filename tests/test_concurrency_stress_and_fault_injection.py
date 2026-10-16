@@ -71,12 +71,14 @@ def _build_test_policy(
 
 
 def _schema() -> pa.Schema:
-    return pa.schema([
-        ("subject_token", pa.string()),
-        ("zip_code", pa.int64()),
-        ("age", pa.int64()),
-        ("diagnosis", pa.string()),
-    ])
+    return pa.schema(
+        [
+            ("subject_token", pa.string()),
+            ("zip_code", pa.int64()),
+            ("age", pa.int64()),
+            ("diagnosis", pa.string()),
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -116,12 +118,14 @@ def test_16_thread_concurrency_stress_with_oracle(tmp_path: Path) -> None:
             for r in range(rows_per_batch):
                 age = 30 + class_offset
                 zip_val = 10000 + class_offset
-                rows.append({
-                    "subject_token": f"tok_{thread_id}_{b_idx}_{r}",
-                    "zip_code": zip_val,
-                    "age": age,
-                    "diagnosis": f"diag_{r % 2}",
-                })
+                rows.append(
+                    {
+                        "subject_token": f"tok_{thread_id}_{b_idx}_{r}",
+                        "zip_code": zip_val,
+                        "age": age,
+                        "diagnosis": f"diag_{r % 2}",
+                    }
+                )
 
             batch = pa.RecordBatch.from_pylist(rows, schema=schema)
             res = gate.admit(batch, batch_id)
@@ -158,9 +162,7 @@ def test_16_thread_concurrency_stress_with_oracle(tmp_path: Path) -> None:
             counts_by_class[ck] = counts_by_class.get(ck, 0) + 1
 
         for ck, cnt in counts_by_class.items():
-            assert cnt >= policy.k, (
-                f"Class {ck} has count {cnt} < k={policy.k} in storage table!"
-            )
+            assert cnt >= policy.k, f"Class {ck} has count {cnt} < k={policy.k} in storage table!"
 
     # 3. Check against reference oracle: replay in watermark commit order
     committed_results.sort(key=lambda x: x[0])
@@ -213,9 +215,7 @@ def test_gil_release_during_evaluation_parallel_speedup(tmp_path: Path) -> None:
     start_parallel = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
         futures = [
-            executor.submit(
-                engine.evaluate, batch, f"parallel_{i}", batch_id_column=False
-            )
+            executor.submit(engine.evaluate, batch, f"parallel_{i}", batch_id_column=False)
             for i in range(8)
         ]
         for f in concurrent.futures.as_completed(futures):
@@ -304,11 +304,13 @@ def test_fault_injection_pre_evaluation_fail_closed(tmp_path: Path) -> None:
     gate.open()
 
     # Fault: schema missing quasi-identifier 'zip_code'
-    bad_schema = pa.schema([
-        ("subject_token", pa.string()),
-        ("age", pa.int64()),
-        ("diagnosis", pa.string()),
-    ])
+    bad_schema = pa.schema(
+        [
+            ("subject_token", pa.string()),
+            ("age", pa.int64()),
+            ("diagnosis", pa.string()),
+        ]
+    )
     bad_batch = pa.RecordBatch.from_pylist(
         [{"subject_token": "T1", "age": 30, "diagnosis": "A"}],
         schema=bad_schema,

@@ -29,12 +29,14 @@ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily, Histo
 @pytest.fixture
 def mock_gate(tmp_path: Path) -> AegisGate:
     """Fixture providing an open AegisGate on MemoryAdapter."""
-    schema = pa.schema([
-        ("patient_token", pa.string()),
-        ("zip_code", pa.int64()),
-        ("age", pa.int64()),
-        ("diagnosis", pa.string()),
-    ])
+    schema = pa.schema(
+        [
+            ("patient_token", pa.string()),
+            ("zip_code", pa.int64()),
+            ("age", pa.int64()),
+            ("diagnosis", pa.string()),
+        ]
+    )
     policy_dict = {
         "policy_version": "1.0.0",
         "status": "approved",

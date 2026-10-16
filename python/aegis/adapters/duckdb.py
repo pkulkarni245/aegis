@@ -234,9 +234,7 @@ class DuckDBAdapter(StorageAdapter):
 
         empty_schema = self.describe_schema()
         sub_cols = (
-            [c for c in columns if c in empty_schema.names]
-            if columns
-            else list(empty_schema.names)
+            [c for c in columns if c in empty_schema.names] if columns else list(empty_schema.names)
         )
         tbl_exists = self._table_exists(cur, self.schema, self.table)
 

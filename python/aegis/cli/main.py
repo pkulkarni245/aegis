@@ -157,9 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument("--policy", required=True, help="Path to Aegis policy file")
     p_inspect.add_argument("--limit", type=int, default=20, help="Maximum rows to inspect")
     p_inspect.add_argument("--out", help="Output file to save inspected rows (mode 0600)")
-    p_inspect.add_argument(
-        "--authorized", action="store_true", help="Authorize inspection session"
-    )
+    p_inspect.add_argument("--authorized", action="store_true", help="Authorize inspection session")
     p_inspect.add_argument("--auth", help="Authorization token")
     p_inspect.add_argument("--auth-token", help="Authorization token")
     p_inspect.set_defaults(func=cmd_inspect)

@@ -1,27 +1,158 @@
 # Aegis
 
-Aegis is a real-time admission gate and continuous k-anonymity enforcement engine preventing privacy drift in data lakehouses, warehouses, and event-driven data platforms.
+Aegis is a real-time admission gate and continuous $k$-anonymity enforcement engine designed to eliminate privacy drift in data lakehouses, analytics warehouses, and streaming event pipelines.
+
+Operating inline before data storage, Aegis evaluates incoming Apache Arrow record batches against approved privacy policies. Records that satisfy $k$-anonymity are committed to storage; sub-$k$ cohorts are held in an isolated quarantine store until sibling records arrive to satisfy $k$, at which point background reconciliation safely releases them into the protected table.
+
+---
 
 ## Architecture
 
-Aegis operates in front of data storage, evaluating incoming batches against privacy policies:
-- **Stage 1 (Spatial Void Gate)**: Multi-dimensional interval index based on Morton Z-order curve and spatial bounds to prove absence of matching records in storage with zero storage I/O.
-- **Stage 2 (Prefix Trie)**: Compact, adaptive in-memory prefix trie maintaining exact equivalence class frequencies.
-- **Quarantine and Reconciliation**: Asynchronous background reconciliation admitting rows once delayed cohorts reach k.
+Aegis employs a tiered dual-index mechanism:
+- **Stage 1 (Spatial Void Gate)**: Multi-dimensional interval index based on Morton Z-order space-filling curves and storage statistics. Proves absence of matching records in history ($c_{\text{hist}} = 0$) with zero historical data reads.
+- **Stage 2 (Prefix Trie Index)**: Memory-compact in-memory prefix trie maintaining exact equivalence class frequencies for rapid sub-millisecond evaluation.
+- **Quarantine and Asynchronous Reconciler**: Background reconciler thread monitoring quarantined cohorts and releasing them to protected storage once class counts reach $k$.
+- **Emergency Spool**: Authenticated AES-256-GCM encrypted spooling for fail-closed handling during storage outages, back-pressure, or degraded mode operation.
+
+Detailed technical architecture is documented in [docs/architecture.md](docs/architecture.md). The security model and threat analysis are in [docs/threat-model.md](docs/threat-model.md). Operational procedures and caller contracts are in [docs/operations.md](docs/operations.md).
+
+---
+
+## Quick Start
+
+### 1. Build and Install
+
+Prerequisites: Rust 1.75+ and Python 3.11+.
+
+```bash
+# Clone and enter repository
+git clone https://github.com/pavan/aegis.git
+cd aegis
+
+# Create virtual environment and install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+# Compile Rust core and install Python bindings
+maturin develop --release
+```
+
+### 2. Run the Streaming Example
+
+Execute the end-to-end DuckDB streaming ingestion demonstration:
+
+```bash
+python examples/duckdb_streaming_gate.py
+```
+
+### 3. Basic Python SDK Usage
+
+```python
+import pyarrow as pa
+from aegis.adapters.duckdb import DuckDBAdapter
+from aegis.gate import AegisGate
+from aegis.models import BatchVerdict
+from aegis.policy import Policy
+
+# Define schema and privacy policy (k = 5)
+schema = pa.schema(
+    [
+        ("patient_token", pa.string()),
+        ("age", pa.int64()),
+        ("zipcode", pa.string()),
+        ("diagnosis", pa.string()),
+    ]
+)
+
+policy = Policy.load(
+    {
+        "policy_version": "1.0.0",
+        "status": "approved",
+        "mode": "ENFORCE",
+        "enforcement": {
+            "approved_by": "steward@hospital.org",
+            "approved_at": "2026-10-15T00:00:00Z",
+            "strict_enforcement": True,
+        },
+        "k": 5,
+        "subject_model": "EVENT",
+        "integration_mode": "SDK",
+        "table": {"adapter": "duckdb", "name": "patients"},
+        "identifiers": [{"column": "patient_token", "form": "KEYED_TOKEN"}],
+        "quasi_identifiers": [
+            {"column": "age", "type": "integer"},
+            {"column": "zipcode", "type": "string"},
+        ],
+        "stage1": {"enabled": True, "cliques": [["age"]]},
+        "sensitive_columns": ["diagnosis"],
+    }
+)
+
+# Initialize storage adapter and gate
+adapter = DuckDBAdapter("analytics.duckdb", "patients", initial_schema=schema)
+adapter.prepare()
+
+gate = AegisGate(
+    policy,
+    adapter,
+    state_dir="/var/lib/aegis/state",
+    spool_dir="/var/lib/aegis/spool",
+    spool_key=b"0" * 32,
+)
+
+with gate:
+    # Submit batch for real-time evaluation
+    batch = pa.RecordBatch.from_pydict(...)
+    result = gate.admit(batch, batch_id="batch_20261016_001")
+
+    if result.verdict == BatchVerdict.APPROVED:
+        print(f"Admitted all {result.admitted_count} rows.")
+    elif result.verdict == BatchVerdict.QUARANTINED:
+        print(f"Admitted {result.admitted_count}, quarantined {result.quarantined_count}.")
+```
+
+### 4. Operational CLI Commands
+
+```bash
+# Profile an existing dataset to propose policy quasi-identifiers and cliques
+aegis profile --source parquet --path /data/patients/ --output policy.json
+
+# Initialize a table baseline and stage 1 bounds
+aegis init --policy policy.json --state-dir /var/lib/aegis/state
+
+# Inspect active gate state, memory usage, and quarantine metrics
+aegis inspect --state-dir /var/lib/aegis/state --json
+
+# Drain emergency spool after resolving downstream storage outages
+aegis spool drain --policy policy.json --state-dir /var/lib/aegis/state
+
+# Verify index consistency against durable storage
+aegis verify-index --policy policy.json --state-dir /var/lib/aegis/state
+```
+
+---
 
 ## Verification
 
-To verify the build:
+To run the complete test suite:
+
 ```bash
+# Rust test suite and linter
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-maturin develop --release
-ruff check python tests
-ruff format --check python tests
+
+# Python linter and type checker
+ruff check python tests examples
+ruff format --check python tests examples
 mypy --strict python/aegis
-pytest -q -m "not external and not slow"
+
+# Pytest functional and scenario suite
+pytest tests/
 ```
+
+---
 
 ## License
 
