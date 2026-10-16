@@ -3,12 +3,14 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod generalize;
 pub mod ingest;
 pub mod normalize;
 pub mod policy;
 pub mod value;
 
 pub use error::CoreError;
+pub use generalize::generalize_value;
 pub use ingest::{ingest_array_column, ingest_record_batch, IngestedBatch};
 pub use normalize::{normalize_string, normalize_value};
 pub use policy::{

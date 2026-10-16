@@ -14,6 +14,9 @@ pub enum CoreError {
     #[error("Invalid value: {0}")]
     InvalidValue(String),
 
+    #[error("Out of domain: {0}")]
+    OutOfDomain(String),
+
     #[error("Unclassified column(s): {columns:?} (demographic_hint: {demographic_hint})")]
     UnclassifiedColumn {
         columns: Vec<String>,
