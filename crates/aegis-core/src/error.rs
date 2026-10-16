@@ -3,13 +3,16 @@
 use thiserror::Error;
 
 /// Core error enumeration for Aegis engine operations.
-#[derive(Debug, Error, Clone)]
+#[derive(Debug, Error, Clone, PartialEq)]
 pub enum CoreError {
     #[error("Policy validation failed: {0:?}")]
     PolicyInvalid(Vec<String>),
 
     #[error("Schema mismatch on column '{column}': {detail}")]
     SchemaMismatch { column: String, detail: String },
+
+    #[error("Invalid value: {0}")]
+    InvalidValue(String),
 
     #[error("Unclassified column(s): {columns:?} (demographic_hint: {demographic_hint})")]
     UnclassifiedColumn {
@@ -51,4 +54,13 @@ pub enum CoreError {
 
     #[error("Internal engine error: {0}")]
     Internal(String),
+}
+
+impl CoreError {
+    pub fn schema_mismatch(column: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self::SchemaMismatch {
+            column: column.into(),
+            detail: detail.into(),
+        }
+    }
 }

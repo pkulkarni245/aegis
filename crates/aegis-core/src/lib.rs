@@ -3,13 +3,17 @@
 #![forbid(unsafe_code)]
 
 pub mod error;
+pub mod ingest;
 pub mod policy;
+pub mod value;
 
 pub use error::CoreError;
+pub use ingest::{ingest_array_column, ingest_record_batch, IngestedBatch};
 pub use policy::{
     compute_policy_hash, compute_schema_signature, parse_and_validate_policy,
     validate_policy_semantics, Policy, QiType, SubjectModel,
 };
+pub use value::{OrderedF64, OrderingKey, Value};
 
 pub fn core_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
