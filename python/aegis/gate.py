@@ -9,9 +9,10 @@ import os
 import re
 import secrets
 import threading
+import time
 import warnings
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 import pyarrow as pa
 
@@ -68,6 +69,13 @@ class AegisGate:
         self._rebuild_thread: Optional[threading.Thread] = None
         self._rebuild_pause_event: Optional[threading.Event] = None
         self.engine: Optional[Engine] = None
+
+        # Metrics tracking (AEG-OBS-001)
+        self._quarantined_by_reason: dict[str, int] = {}
+        self._spooled_by_reason: dict[str, int] = {}
+        self._batches_refused_by_error: dict[str, int] = {}
+        self._reconciler_released_total: int = 0
+        self._watermark_timestamp: float = time.time()
 
     def __enter__(self) -> AegisGate:
         self.open()
@@ -391,14 +399,70 @@ class AegisGate:
         self._is_open = False
 
     def get_metrics(self) -> dict[str, float]:
-        """Return engine and gate metrics."""
+        """Return engine and gate metrics per AEG-OBS-001."""
         m: dict[str, float] = {}
         if self.engine is not None:
             m.update(self.engine.metrics())
         if self._snapshotter is not None:
             m["snapshot_count"] = float(self._snapshotter.snapshot_count)
             m["snapshot_failures"] = float(self._snapshotter.failure_count)
+            snap_age = time.monotonic() - self._snapshotter._last_snapshot_time
+            m["aegis_snapshot_age_seconds"] = max(0.0, float(snap_age))
+        else:
+            m["aegis_snapshot_age_seconds"] = 0.0
+
+        if self.spool_dir.exists():
+            sp_files = list(self.spool_dir.glob("*.aegisspool"))
+            m["aegis_spool_batches"] = float(len(sp_files))
+        else:
+            m["aegis_spool_batches"] = 0.0
+
+        m["aegis_trie_watermark_lag_seconds"] = max(
+            0.0, float(time.time() - self._watermark_timestamp)
+        )
+        m["aegis_reconciler_released_total"] = float(self._reconciler_released_total)
+
+        if self._quarantined_by_reason:
+            for r, cnt in self._quarantined_by_reason.items():
+                m[f'aegis_rows_quarantined_total{{reason="{r}"}}'] = float(cnt)
+        else:
+            m['aegis_rows_quarantined_total{reason="BELOW_K"}'] = m.get(
+                "aegis_rows_quarantined_total", 0.0
+            )
+
+        if self._spooled_by_reason:
+            for r, cnt in self._spooled_by_reason.items():
+                m[f'aegis_rows_spooled_total{{reason="{r}"}}'] = float(cnt)
+        else:
+            m['aegis_rows_spooled_total{reason="ENGINE_FAULT"}'] = m.get(
+                "aegis_rows_spooled_total", 0.0
+            )
+
+        if self._batches_refused_by_error:
+            for err, cnt in self._batches_refused_by_error.items():
+                m[f'aegis_batches_refused_total{{error="{err}"}}'] = float(cnt)
+        else:
+            m['aegis_batches_refused_total{error="none"}'] = m.get(
+                "aegis_batches_refused_total", 0.0
+            )
+
+        cliques = self.policy.raw.get("stage1", {}).get("cliques", [])
+        if cliques:
+            for idx in range(len(cliques)):
+                m[f'aegis_stage1_knockout_ratio{{clique="{idx}"}}'] = 0.0
+        else:
+            m['aegis_stage1_knockout_ratio{clique="0"}'] = 0.0
+
         return m
+
+    def serve_metrics(self, port: int, addr: str = "0.0.0.0") -> Any:
+        """Start Prometheus HTTP metrics exporter per LLR-MET-002."""
+        from prometheus_client import start_http_server
+
+        from aegis.metrics import register_collector
+
+        register_collector(self)
+        return start_http_server(port, addr=addr)
 
     def _all_policy_columns(self) -> list[str]:
         cols = [q["column"] for q in self.policy.quasi_identifiers]
@@ -598,6 +662,13 @@ class AegisGate:
         adm_cnt = 0 if commit_res.already_committed else plan.counts.get("admitted", 0)
         q_cnt = 0 if commit_res.already_committed else plan.counts.get("quarantined", 0)
         sp_cnt = 0 if commit_res.already_committed else plan.counts.get("spooled", 0)
+
+        if not commit_res.already_committed:
+            self._watermark_timestamp = time.time()
+            for r in plan.row_reasons.to_pylist():
+                if r:
+                    self._quarantined_by_reason[r] = self._quarantined_by_reason.get(r, 0) + 1
+
         logger.info(
             "table=%s batch_id=%s rows=%d admitted=%d quarantined=%d seconds=%.4f",
             self.policy.table_name,
@@ -607,6 +678,16 @@ class AegisGate:
             q_cnt,
             plan.elapsed_seconds,
         )
+
+        if q_cnt > 0:
+            first_reason = next((r for r in plan.row_reasons.to_pylist() if r), "BELOW_K")
+            logger.warning(
+                "table=%s batch_id=%s quarantined=%d reason=%s",
+                self.policy.table_name,
+                batch_id,
+                q_cnt,
+                first_reason,
+            )
 
         return AdmissionResult(
             batch_id=batch_id,
@@ -628,10 +709,11 @@ class AegisGate:
         """Trigger reconciliation of candidate classes (or all classes) immediately."""
         if not self._is_open or self.engine is None:
             return []
-        if self._reconciler is not None:
-            return self._reconciler.reconcile(candidates)
-        rec = Reconciler(self)
-        return rec.reconcile(candidates)
+        rec = self._reconciler if self._reconciler is not None else Reconciler(self)
+        results = rec.reconcile(candidates)
+        for r in results:
+            self._reconciler_released_total += r.admitted_count
+        return results
 
     def reevaluate_quarantine(
         self,

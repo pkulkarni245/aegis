@@ -107,9 +107,6 @@ def setup_logging(log_level: str | None) -> None:
     """Configure structured logging per spec Section 9.2 and LLR-LOG-001."""
     if not log_level:
         return
-    level_num = getattr(logging, log_level.upper(), logging.INFO)
-    logging.basicConfig(
-        level=level_num,
-        format="[%(levelname)s] %(asctime)s %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
+    from aegis.logging import configure_logging
+
+    configure_logging(level=log_level)

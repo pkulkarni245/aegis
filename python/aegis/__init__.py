@@ -30,6 +30,8 @@ from aegis.exceptions import (
 from aegis.gate import AegisGate
 from aegis.identifiers import verify_identifiers
 from aegis.keys import decode_key, load_audit_key, load_spool_key
+from aegis.logging import AegisLogFormatter, configure_logging
+from aegis.metrics import AegisMetricsCollector, register_collector
 from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
 from aegis.policy import Policy
 from aegis.profiler import ProfileResult, profile
@@ -48,6 +50,10 @@ __all__ = [
     "Policy",
     "Reconciler",
     "Snapshotter",
+    "AegisLogFormatter",
+    "configure_logging",
+    "AegisMetricsCollector",
+    "register_collector",
     "profile",
     "ProfileResult",
     "AdmissionResult",
