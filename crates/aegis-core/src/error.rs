@@ -34,6 +34,9 @@ pub enum CoreError {
     #[error("Needs reevaluation due to intervening decrements")]
     NeedsReevaluation,
 
+    #[error("Memory ceiling exceeded; memory pressure active")]
+    MemoryPressure,
+
     #[error("Index inconsistency detected: {class_count} classes inconsistent")]
     IndexInconsistency { class_count: usize },
 

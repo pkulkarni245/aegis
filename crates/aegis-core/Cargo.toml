@@ -43,6 +43,7 @@ bench-baseline = []
 [[bench]]
 name = "stage2"
 harness = false
+required-features = ["bench-baseline"]
 
 [[bench]]
 name = "stage1"

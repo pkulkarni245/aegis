@@ -6,11 +6,18 @@ pub mod class_key;
 pub mod dictionary;
 pub mod error;
 pub mod generalize;
+#[cfg(feature = "bench-baseline")]
+pub mod hashed_baseline;
 pub mod identifiers;
 pub mod ingest;
 pub mod normalize;
 pub mod policy;
+pub mod trie;
 pub mod value;
+
+#[cfg(feature = "bench-baseline")]
+pub use hashed_baseline::{HashedBaseline, PackedKey};
+pub use trie::{Node, Trie, Watermark};
 
 pub use class_key::{
     compute_class_id, compute_class_id_from_b64, encode_canonical_class_bytes,

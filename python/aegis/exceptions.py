@@ -28,6 +28,10 @@ class UnregisteredQuasiIdentifierAlert(AegisError):
     """Alert attached as __cause__ when unclassified column resembles a demographic QI."""
 
 
+class MemoryPressureAlert(AegisError):
+    """Alert raised when memory ceiling is exceeded and trie becomes saturated."""
+
+
 class UnclassifiedColumnError(AegisError):
     """Raised in ENFORCE mode when table contains columns not classified in policy."""
 
