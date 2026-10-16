@@ -2,8 +2,10 @@
 
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
+use smallvec::SmallVec;
 
 use crate::class_key::ClassKey;
+use crate::entity::EntityBookkeeper;
 use crate::error::CoreError;
 
 /// Storage watermark indicating commit sequence and storage version (LLR-S1-002, LLR-BLD-005).
@@ -125,10 +127,11 @@ pub struct Trie {
     last_decrement_version: Option<Watermark>,
     max_memory_bytes: usize,
     saturated: bool,
+    entity_bookkeeper: Option<EntityBookkeeper>,
 }
 
 impl Trie {
-    /// Creates a new Trie with depth d and specified level_order and memory ceiling.
+    /// Creates a new Trie with depth d and specified level_order and memory ceiling (EVENT model).
     pub fn new(level_order: Vec<usize>, max_memory_bytes: usize) -> Self {
         let nodes = vec![Node::new()];
         Self {
@@ -141,7 +144,30 @@ impl Trie {
             last_decrement_version: None,
             max_memory_bytes,
             saturated: false,
+            entity_bookkeeper: None,
         }
+    }
+
+    /// Creates a new Trie with ENTITY bookkeeping enabled (AEG-IDX-004, LLR-ENT-002).
+    pub fn new_entity(level_order: Vec<usize>, max_memory_bytes: usize) -> Self {
+        let mut trie = Self::new(level_order, max_memory_bytes);
+        trie.entity_bookkeeper = Some(EntityBookkeeper::new());
+        trie
+    }
+
+    #[inline]
+    pub fn is_entity_model(&self) -> bool {
+        self.entity_bookkeeper.is_some()
+    }
+
+    #[inline]
+    pub fn entity_bookkeeper(&self) -> Option<&EntityBookkeeper> {
+        self.entity_bookkeeper.as_ref()
+    }
+
+    #[inline]
+    pub fn entity_bookkeeper_mut(&mut self) -> Option<&mut EntityBookkeeper> {
+        self.entity_bookkeeper.as_mut()
     }
 
     /// Number of quasi-identifiers / trie depth d.
@@ -345,6 +371,201 @@ impl Trie {
         }
     }
 
+    /// Records an entity encounter (entity_id, row_count) for a class key (AEG-IDX-004, LLR-ENT-003).
+    /// Leaf count stores distinct entity count for this class.
+    /// Returns the updated distinct entity count for the class.
+    pub fn insert_entity_encounter(
+        &mut self,
+        key: &ClassKey,
+        entity_id: u128,
+        row_count: u32,
+    ) -> Result<u32, CoreError> {
+        self.insert_entity_encounters(key, &[(entity_id, row_count)])
+    }
+
+    /// Records multiple entity encounters for a class key (AEG-IDX-004, LLR-ENT-003).
+    /// Leaf count stores distinct entity count for this class.
+    /// Returns the updated distinct entity count for the class.
+    pub fn insert_entity_encounters(
+        &mut self,
+        key: &ClassKey,
+        entities: &[(u128, u32)],
+    ) -> Result<u32, CoreError> {
+        let d = self.d();
+        if key.len() != d {
+            return Err(CoreError::InvalidValue(format!(
+                "Key length {} does not match trie depth {d}",
+                key.len()
+            )));
+        }
+        if self.entity_bookkeeper.is_none() {
+            return Err(CoreError::Internal(
+                "Trie does not have ENTITY bookkeeping enabled".to_string(),
+            ));
+        }
+        if entities.is_empty() {
+            return Ok(self.lookup(key));
+        }
+
+        // 1. If path already exists, update in-place without memory ceiling check
+        if let Some(leaf_id) = self.lookup_leaf_id(key) {
+            let eb = self.entity_bookkeeper.as_mut().unwrap();
+            let mut added_distinct = 0u32;
+            for &(entity_id, count) in entities {
+                if eb.record_insert(entity_id, leaf_id, count) {
+                    added_distinct += 1;
+                }
+            }
+            let prev = self.leaf_counts[leaf_id as usize];
+            self.leaf_counts[leaf_id as usize] += added_distinct;
+            if prev == 0 && self.leaf_counts[leaf_id as usize] > 0 {
+                self.classes += 1;
+            }
+            return Ok(self.leaf_counts[leaf_id as usize]);
+        }
+
+        // 2. Path does not exist. Check memory ceiling before inserting new nodes/leaves
+        let est_growth = (d + 1) * std::mem::size_of::<Node>()
+            + std::mem::size_of::<u32>()
+            + 64
+            + entities.len() * (std::mem::size_of::<((u128, u32), u32)>() + 16);
+        if self.memory_bytes() + est_growth > self.max_memory_bytes {
+            self.saturated = true;
+            return Err(CoreError::MemoryPressure);
+        }
+
+        // 3. Traverse and create missing nodes and leaf
+        let mut curr_node = self.root as usize;
+        let mut created_leaf = None;
+        for (lvl, &qi_idx) in self.level_order.iter().enumerate() {
+            let code = key[qi_idx];
+
+            if lvl == d - 1 {
+                let leaf_id = self.leaf_counts.len() as u32;
+                self.leaf_counts.push(0);
+                self.nodes[curr_node].insert_child(code, leaf_id);
+                created_leaf = Some(leaf_id);
+                break;
+            } else {
+                let child = self.nodes[curr_node].get_child(code);
+                match child {
+                    Some(c) => {
+                        curr_node = c as usize;
+                    }
+                    None => {
+                        let next_node_id = self.nodes.len() as u32;
+                        self.nodes.push(Node::new());
+                        self.nodes[curr_node].insert_child(code, next_node_id);
+                        curr_node = next_node_id as usize;
+                    }
+                }
+            }
+        }
+
+        let leaf_id = created_leaf.expect("Leaf must be created");
+        let eb = self.entity_bookkeeper.as_mut().unwrap();
+        let mut added_distinct = 0u32;
+        for &(entity_id, count) in entities {
+            if eb.record_insert(entity_id, leaf_id, count) {
+                added_distinct += 1;
+            }
+        }
+        self.leaf_counts[leaf_id as usize] = added_distinct;
+        if added_distinct > 0 {
+            self.classes += 1;
+        }
+        Ok(added_distinct)
+    }
+
+    /// Decrement entity row count for a class key (AEG-IDX-004).
+    /// If an entity's row count in this class drops to 0, leaf distinct-entity count decrements.
+    pub fn subtract_entity_encounter(
+        &mut self,
+        key: &ClassKey,
+        entity_id: u128,
+        row_count: u32,
+    ) -> u32 {
+        self.subtract_entity_encounters(key, &[(entity_id, row_count)])
+    }
+
+    /// Decrement multiple entity row counts for a class key (AEG-IDX-004).
+    pub fn subtract_entity_encounters(&mut self, key: &ClassKey, entities: &[(u128, u32)]) -> u32 {
+        if self.entity_bookkeeper.is_none() || entities.is_empty() {
+            return self.lookup(key);
+        }
+        let leaf_id = match self.lookup_leaf_id(key) {
+            Some(lid) => lid,
+            None => return 0,
+        };
+
+        let eb = self.entity_bookkeeper.as_mut().unwrap();
+        let mut removed_distinct = 0u32;
+        for &(entity_id, count) in entities {
+            if eb.record_delete(entity_id, leaf_id, count) {
+                removed_distinct += 1;
+            }
+        }
+
+        let count = &mut self.leaf_counts[leaf_id as usize];
+        let prev = *count;
+        let new_count = prev.saturating_sub(removed_distinct);
+        *count = new_count;
+        if prev > 0 && new_count == 0 {
+            self.classes = self.classes.saturating_sub(1);
+        }
+        new_count
+    }
+
+    /// Evaluates admission for a class under ENTITY subject model (LLR-ENT-004).
+    /// `batch_entities` are entity IDs in the candidate batch for this class.
+    /// Returns (admitted, historical_count, new_entities_count).
+    pub fn evaluate_class_entity_admission(
+        &self,
+        key: &ClassKey,
+        batch_entities: &[u128],
+        k: u32,
+    ) -> (bool, u32, usize) {
+        let mut unique: SmallVec<[u128; 8]> = SmallVec::from_slice(batch_entities);
+        unique.sort_unstable();
+        unique.dedup();
+        let cand_distinct = unique.len();
+
+        if cand_distinct as u32 >= k {
+            // Short-circuit (LLR-ENT-004)
+            let hist = self.lookup(key);
+            return (true, hist, cand_distinct);
+        }
+
+        let leaf_id = self.lookup_leaf_id(key);
+        match (leaf_id, &self.entity_bookkeeper) {
+            (Some(lid), Some(eb)) => {
+                let hist = self.leaf_counts[lid as usize];
+                let new_entities_count = unique.iter().filter(|&&e| !eb.has_entity(e, lid)).count();
+                let admitted = (hist + new_entities_count as u32) >= k;
+                (admitted, hist, new_entities_count)
+            }
+            _ => {
+                let hist = 0;
+                let new_entities_count = cand_distinct;
+                let admitted = (new_entities_count as u32) >= k;
+                (admitted, hist, new_entities_count)
+            }
+        }
+    }
+
+    /// Apply batch of class entity increments atomically with an updated watermark (AEG-IDX-001, AEG-IDX-004).
+    pub fn apply_entity_increments(
+        &mut self,
+        deltas: &[(ClassKey, Vec<(u128, u32)>)],
+        watermark: Watermark,
+    ) -> Result<(), CoreError> {
+        for (key, entities) in deltas {
+            self.insert_entity_encounters(key, entities)?;
+        }
+        self.watermark = watermark;
+        Ok(())
+    }
+
     /// Sums leaf counts under a given prefix by traversal (LLR-TRIE-005).
     /// Prefix specifies codes for levels 0..prefix.len()-1 in level order.
     pub fn prefix_count(&self, prefix: &[u32]) -> u64 {
@@ -417,6 +638,10 @@ impl Trie {
         bytes += self.watermark.storage_version.capacity();
         if let Some(ld) = &self.last_decrement_version {
             bytes += ld.storage_version.capacity();
+        }
+
+        if let Some(eb) = &self.entity_bookkeeper {
+            bytes += eb.memory_bytes();
         }
 
         bytes
@@ -628,5 +853,133 @@ mod tests {
                 proptest::prop_assert_eq!(trie.lookup(key), *count);
             }
         }
+    }
+
+    #[test]
+    fn test_entity_model_scenario_s3() {
+        use crate::entity::hash_entity_token;
+
+        // k = 5, level order [0, 1]
+        let mut trie = Trie::new_entity(vec![0, 1], 512 * 1024 * 1024);
+        assert!(trie.is_entity_model());
+
+        let class_key: ClassKey = smallvec![10, 20];
+        let p1 = hash_entity_token("patient_001");
+
+        // S3: One patient token with 5 encounters in a new class
+        // Candidate batch evaluation: 5 rows with same entity p1
+        let (admitted, hist, new_ents) =
+            trie.evaluate_class_entity_admission(&class_key, &[p1, p1, p1, p1, p1], 5);
+        assert!(!admitted, "1 distinct entity < k=5, must not be admitted");
+        assert_eq!(hist, 0);
+        assert_eq!(new_ents, 1);
+
+        // Record the 5 encounters for p1
+        let count = trie
+            .insert_entity_encounter(&class_key, p1, 5)
+            .expect("Insert should succeed");
+        assert_eq!(count, 1, "Class must count exactly 1 distinct entity");
+        assert_eq!(trie.lookup(&class_key), 1);
+        assert_eq!(trie.classes(), 1);
+
+        // Next batch: 4 distinct new patients
+        let p2 = hash_entity_token("patient_002");
+        let p3 = hash_entity_token("patient_003");
+        let p4 = hash_entity_token("patient_004");
+        let p5 = hash_entity_token("patient_005");
+
+        let (admitted_2, hist_2, new_ents_2) =
+            trie.evaluate_class_entity_admission(&class_key, &[p2, p3, p4, p5], 5);
+        assert!(
+            admitted_2,
+            "1 (hist) + 4 (new) = 5 >= k=5, must be admitted"
+        );
+        assert_eq!(hist_2, 1);
+        assert_eq!(new_ents_2, 4);
+
+        // Apply increments for the 4 patients
+        trie.insert_entity_encounters(&class_key, &[(p2, 1), (p3, 2), (p4, 1), (p5, 3)])
+            .unwrap();
+        assert_eq!(trie.lookup(&class_key), 5);
+    }
+
+    #[test]
+    fn test_entity_model_migration() {
+        use crate::entity::hash_entity_token;
+
+        let mut trie = Trie::new_entity(vec![0, 1], 512 * 1024 * 1024);
+        let class_a: ClassKey = smallvec![100, 200];
+        let class_b: ClassKey = smallvec![300, 400];
+        let p = hash_entity_token("migrating_patient");
+
+        // Initially patient P has 3 rows in class A
+        trie.insert_entity_encounter(&class_a, p, 3).unwrap();
+        assert_eq!(trie.lookup(&class_a), 1);
+        assert_eq!(trie.lookup(&class_b), 0);
+        assert_eq!(trie.classes(), 1);
+
+        // Partial delete of 2 rows from class A (1 row remains):
+        let c_a_mid = trie.subtract_entity_encounter(&class_a, p, 2);
+        assert_eq!(
+            c_a_mid, 1,
+            "P still has 1 row in class A, distinct count remains 1"
+        );
+        assert_eq!(trie.lookup(&class_a), 1);
+
+        // Full delete of remaining 1 row from class A:
+        let c_a_final = trie.subtract_entity_encounter(&class_a, p, 1);
+        assert_eq!(
+            c_a_final, 0,
+            "P has 0 rows in class A, distinct count drops to 0"
+        );
+        assert_eq!(trie.lookup(&class_a), 0);
+        assert_eq!(trie.classes(), 0);
+
+        // Insert patient P with 3 rows in class B:
+        let c_b = trie.insert_entity_encounter(&class_b, p, 3).unwrap();
+        assert_eq!(c_b, 1, "P is now in class B, distinct count is 1");
+        assert_eq!(trie.lookup(&class_b), 1);
+        assert_eq!(trie.classes(), 1);
+    }
+
+    #[test]
+    fn test_entity_model_short_circuit_and_eval() {
+        use crate::entity::hash_entity_token;
+
+        let trie = Trie::new_entity(vec![0], 512 * 1024 * 1024);
+        let key: ClassKey = smallvec![42];
+
+        let e1 = hash_entity_token("e1");
+        let e2 = hash_entity_token("e2");
+        let e3 = hash_entity_token("e3");
+
+        // k = 3, batch has 3 distinct entities -> short circuits!
+        let (admitted, hist, new_cnt) =
+            trie.evaluate_class_entity_admission(&key, &[e1, e2, e3], 3);
+        assert!(admitted);
+        assert_eq!(hist, 0);
+        assert_eq!(new_cnt, 3);
+    }
+
+    #[test]
+    fn test_entity_trie_serialization_roundtrip() {
+        use crate::entity::hash_entity_token;
+
+        let mut trie = Trie::new_entity(vec![0, 1], 512 * 1024 * 1024);
+        let key: ClassKey = smallvec![5, 10];
+        let p = hash_entity_token("p_test");
+        trie.insert_entity_encounter(&key, p, 2).unwrap();
+
+        // Roundtrip JSON
+        let json = serde_json::to_string(&trie).unwrap();
+        let trie_json: Trie = serde_json::from_str(&json).unwrap();
+        assert_eq!(trie_json.lookup(&key), 1);
+        assert!(trie_json.is_entity_model());
+
+        // Roundtrip Bincode
+        let bin = bincode::serialize(&trie).unwrap();
+        let trie_bin: Trie = bincode::deserialize(&bin).unwrap();
+        assert_eq!(trie_bin.lookup(&key), 1);
+        assert!(trie_bin.is_entity_model());
     }
 }

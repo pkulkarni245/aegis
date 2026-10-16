@@ -50,6 +50,11 @@ fn compute_class_id(audit_key_b64: &str, canonical_bytes: &[u8]) -> PyResult<Str
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
+#[pyfunction]
+fn hash_entity_token(token: &str) -> u128 {
+    aegis_core::hash_entity_token(token)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
@@ -58,5 +63,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_schema_signature, m)?)?;
     m.add_function(wrap_pyfunction!(verify_identifiers, m)?)?;
     m.add_function(wrap_pyfunction!(compute_class_id, m)?)?;
+    m.add_function(wrap_pyfunction!(hash_entity_token, m)?)?;
     Ok(())
 }

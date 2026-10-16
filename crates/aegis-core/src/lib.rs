@@ -4,6 +4,7 @@
 
 pub mod class_key;
 pub mod dictionary;
+pub mod entity;
 pub mod error;
 pub mod generalize;
 #[cfg(feature = "bench-baseline")]
@@ -27,6 +28,7 @@ pub use class_key::{
 pub use dictionary::{
     is_provisional, remap_code, BatchProvisionalDict, Dictionary, PROVISIONAL_CODE_BASE,
 };
+pub use entity::{hash_entity_bytes, hash_entity_token, EntityBookkeeper};
 pub use error::CoreError;
 pub use generalize::generalize_value;
 pub use identifiers::{
