@@ -14,11 +14,16 @@ pub mod identifiers;
 pub mod ingest;
 pub mod normalize;
 pub mod policy;
+pub mod stage1;
 pub mod trie;
 pub mod value;
 
 #[cfg(feature = "bench-baseline")]
 pub use hashed_baseline::{HashedBaseline, PackedKey};
+pub use stage1::{
+    morton_decode, morton_encode, morton_encode_1d, morton_encode_2d, morton_encode_3d,
+    CliqueIntervalIndex, CliqueStats, DimensionDomain, Stage1Index, UnitBounds, UnitBox,
+};
 pub use trie::{Node, Trie, Watermark};
 
 pub use build::{compute_level_order, replay_changes, BaselineReport, Stage2Builder};
