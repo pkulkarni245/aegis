@@ -497,8 +497,19 @@ pub fn compute_policy_hash(policy_json: &str) -> Result<String, CoreError> {
 }
 
 /// Compute schema signature (class-key fingerprint, LLR-POL-003, AEG-SCH-003).
-/// SHA-256 over canonical JSON of `[subject_model, entity_key, [ {column, type, normalize, generalize} for each QI in policy order ]]`.
-pub fn compute_schema_signature(policy: &Policy) -> String {
+/// Converts bytes to lowercase hex string.
+pub fn to_hex(bytes: &[u8]) -> String {
+    const HEX_CHARS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX_CHARS[(b >> 4) as usize] as char);
+        out.push(HEX_CHARS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Compute raw 32-byte SHA-256 schema signature (class-key fingerprint, LLR-POL-003, AEG-SCH-003).
+pub fn compute_schema_signature_bytes(policy: &Policy) -> [u8; 32] {
     let subject_model = match policy.subject_model {
         SubjectModel::Entity => "ENTITY",
         SubjectModel::Event => "EVENT",
@@ -521,7 +532,14 @@ pub fn compute_schema_signature(policy: &Policy) -> String {
     let canonical_str = to_canonical_json_string(&sig_structure);
     let mut hasher = Sha256::new();
     hasher.update(canonical_str.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hasher.finalize().into()
+}
+
+/// Compute schema signature as lowercase hex string (class-key fingerprint, LLR-POL-003, AEG-SCH-003).
+/// SHA-256 over canonical JSON of `[subject_model, entity_key, [ {column, type, normalize, generalize} for each QI in policy order ]]`.
+pub fn compute_schema_signature(policy: &Policy) -> String {
+    let bytes = compute_schema_signature_bytes(policy);
+    to_hex(&bytes)
 }
 
 /// Perform semantic validation of an Aegis Policy per LLR-POL-001.

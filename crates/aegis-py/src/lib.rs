@@ -44,6 +44,12 @@ fn verify_identifiers(
         .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
 
+#[pyfunction]
+fn compute_class_id(audit_key_b64: &str, canonical_bytes: &[u8]) -> PyResult<String> {
+    aegis_core::compute_class_id_from_b64(audit_key_b64, canonical_bytes)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
@@ -51,5 +57,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_policy_hash, m)?)?;
     m.add_function(wrap_pyfunction!(compute_schema_signature, m)?)?;
     m.add_function(wrap_pyfunction!(verify_identifiers, m)?)?;
+    m.add_function(wrap_pyfunction!(compute_class_id, m)?)?;
     Ok(())
 }

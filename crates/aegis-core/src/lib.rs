@@ -2,6 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod class_key;
+pub mod dictionary;
 pub mod error;
 pub mod generalize;
 pub mod identifiers;
@@ -10,6 +12,14 @@ pub mod normalize;
 pub mod policy;
 pub mod value;
 
+pub use class_key::{
+    compute_class_id, compute_class_id_from_b64, encode_canonical_class_bytes,
+    encode_value_canonical, load_audit_key, ClassKey, TAG_BOOL, TAG_DATE, TAG_DECIMAL, TAG_FLOAT,
+    TAG_INT, TAG_NULL, TAG_STR, TAG_TIMESTAMP,
+};
+pub use dictionary::{
+    is_provisional, remap_code, BatchProvisionalDict, Dictionary, PROVISIONAL_CODE_BASE,
+};
 pub use error::CoreError;
 pub use generalize::generalize_value;
 pub use identifiers::{
