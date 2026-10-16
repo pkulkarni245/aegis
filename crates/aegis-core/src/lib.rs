@@ -5,6 +5,7 @@
 pub mod build;
 pub mod class_key;
 pub mod dictionary;
+pub mod engine;
 pub mod entity;
 pub mod error;
 pub mod gate;
@@ -36,6 +37,10 @@ pub use class_key::{
 };
 pub use dictionary::{
     is_provisional, remap_code, BatchProvisionalDict, Dictionary, PROVISIONAL_CODE_BASE,
+};
+pub use engine::{
+    EngineCore, EngineMetrics, EngineState, QuarantineIndex, QuarantinedClass, SnapshotBody,
+    SnapshotHeader, SpoolHeader,
 };
 pub use entity::{hash_entity_bytes, hash_entity_token, EntityBookkeeper};
 pub use error::CoreError;

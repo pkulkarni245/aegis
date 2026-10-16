@@ -226,6 +226,7 @@ pub struct ClassDelta {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuarantineDelta {
     pub class_key: ClassKey,
+    pub novel_values: Vec<NovelValue>,
     pub rows: u32,
     pub entities: SmallVec<[u128; 4]>,
     pub row_ids: Vec<String>,
@@ -1006,7 +1007,7 @@ impl<'a> GateEvaluator<'a> {
             HashMap::new();
         let mut class_to_quarantined_rows: HashMap<
             ClassKey,
-            (u32, SmallVec<[u128; 4]>, Vec<String>),
+            (u32, SmallVec<[u128; 4]>, Vec<String>, usize),
         > = HashMap::new();
 
         for i in 0..num_rows {
@@ -1025,7 +1026,7 @@ impl<'a> GateEvaluator<'a> {
                 } else if v == RowVerdict::Quarantined && r == RowReason::BelowK {
                     let entry = class_to_quarantined_rows
                         .entry(ck.clone())
-                        .or_insert_with(|| (0, SmallVec::new(), Vec::new()));
+                        .or_insert_with(|| (0, SmallVec::new(), Vec::new(), i));
                     entry.0 += 1;
                     if let Some(ent) = row_entity_ids[i] {
                         if !entry.1.contains(&ent) {
@@ -1079,10 +1080,31 @@ impl<'a> GateEvaluator<'a> {
 
         // Build QuarantineDeltas
         let mut q_deltas = Vec::with_capacity(class_to_quarantined_rows.len());
-        for (ck, (rows, mut entities, row_ids)) in class_to_quarantined_rows {
+        for (ck, (rows, mut entities, row_ids, sample_row_idx)) in class_to_quarantined_rows {
             entities.sort_unstable();
+            let mut novel_values = Vec::new();
+            if let Some(row_vals) = &evaluated_qi_values[sample_row_idx] {
+                for (dim, &code) in ck.iter().enumerate() {
+                    if is_provisional(code) {
+                        if let Some(val) = provisional_dicts[dim].get_value(code) {
+                            novel_values.push(NovelValue {
+                                dimension: dim,
+                                provisional_code: code,
+                                value: val.clone(),
+                            });
+                        } else {
+                            novel_values.push(NovelValue {
+                                dimension: dim,
+                                provisional_code: code,
+                                value: row_vals[dim].clone(),
+                            });
+                        }
+                    }
+                }
+            }
             q_deltas.push(QuarantineDelta {
                 class_key: ck,
+                novel_values,
                 rows,
                 entities,
                 row_ids,

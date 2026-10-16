@@ -3,13 +3,20 @@
 Kept under 400 lines. Independent decision logic with pure-Python normalization fallback.
 """
 
-from __future__ import annotations
-
+import json
 import math
 import unicodedata
 from typing import Any
 
+import pyarrow as pa
 from aegis.exceptions import BatchRejectedError
+
+try:
+    from aegis._core import normalize_for_tests
+
+    _HAS_CORE_NORMALIZE = True
+except ImportError:
+    _HAS_CORE_NORMALIZE = False
 
 
 def normalize_value(val: Any, qi_spec: dict[str, Any]) -> Any:
@@ -88,7 +95,7 @@ def generalize_value(val: Any, qi_spec: dict[str, Any]) -> Any:
 class ReferenceModel:
     """Plain-Python oracle for Aegis admission safety (spec Section 4)."""
 
-    def __init__(self, policy: dict[str, Any]) -> None:
+    def __init__(self, policy: dict[str, Any], *, use_core_normalize: bool = True) -> None:
         self.policy = policy
         self.k: int = int(policy["k"])
         self.subject_model: str = str(policy.get("subject_model", "EVENT")).upper()
@@ -100,6 +107,12 @@ class ReferenceModel:
         self.stage1_enabled: bool = bool(policy.get("stage1", {}).get("enabled", False))
         self.cliques: list[list[str]] = list(policy.get("stage1", {}).get("cliques", []))
 
+        self._use_core_normalize = use_core_normalize and _HAS_CORE_NORMALIZE
+        try:
+            self._policy_json: str | None = json.dumps(policy)
+        except Exception:
+            self._policy_json = None
+
         # Historical state: t -> set(entities) or t -> count
         self.history_entities: dict[tuple[Any, ...], set[str]] = {}
         self.history_counts: dict[tuple[Any, ...], int] = {}
@@ -107,13 +120,26 @@ class ReferenceModel:
         self.quarantine_rows: list[dict[str, Any]] = []
         self.spool_batches: list[list[dict[str, Any]]] = []
 
+    def norm_value(self, raw_v: Any, qi: dict[str, Any]) -> Any:
+        """Normalize value using core Rust binding if available, else fallback."""
+        if raw_v is None:
+            return None
+        col = qi["column"]
+        if self._use_core_normalize and self._policy_json is not None:
+            try:
+                norm_arr = normalize_for_tests(self._policy_json, col, pa.array([raw_v]))
+                return norm_arr[0].as_py()
+            except Exception:
+                pass
+        return normalize_value(raw_v, qi)
+
     def class_key(self, row: dict[str, Any]) -> tuple[Any, ...]:
         """Compute generalized class key tuple g(r)."""
         key_parts: list[Any] = []
         for qi in self.qis:
             col = qi["column"]
             raw_v = row.get(col)
-            norm_v = normalize_value(raw_v, qi)
+            norm_v = self.norm_value(raw_v, qi)
             gen_v = generalize_value(norm_v, qi)
             key_parts.append(gen_v)
         return tuple(key_parts)
@@ -124,7 +150,7 @@ class ReferenceModel:
         for qi in self.qis:
             col = qi["column"]
             if col in st_row:
-                norm_v = normalize_value(st_row[col], qi)
+                norm_v = self.norm_value(st_row[col], qi)
                 gen_v = generalize_value(norm_v, qi)
                 st_row[col] = gen_v
         return st_row
@@ -199,7 +225,7 @@ class ReferenceModel:
                 for qi in self.qis:
                     col = qi["column"]
                     if col in row:
-                        normalize_value(row[col], qi)
+                        self.norm_value(row[col], qi)
             except Exception:
                 verdicts[i] = ("QUARANTINE", "INVALID_VALUE")
 

@@ -70,3 +70,9 @@ impl CoreError {
         }
     }
 }
+
+impl From<std::io::Error> for CoreError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Internal(e.to_string())
+    }
+}
