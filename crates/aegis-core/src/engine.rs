@@ -757,6 +757,19 @@ impl EngineCore {
             )
             .map_err(|e| CoreError::SpoolCrypto(format!("Encryption failed: {e}")))?;
 
+        // Check spool capacity limit per LLR-SPL-003 and AEG-FLT-005:
+        // Track total spool bytes; when adding a file would exceed limits.spool_max_mb,
+        // raise SpoolFullError and write nothing.
+        let max_bytes = (self.policy.limits.spool_max_mb as u64) * 1024 * 1024;
+        let current_bytes = self.spool_bytes(directory);
+        let new_file_bytes = (aad.len() + ciphertext.len()) as u64;
+        if current_bytes + new_file_bytes > max_bytes {
+            return Err(CoreError::SpoolFull(format!(
+                "Spool capacity exceeded: current {current_bytes} bytes + new {new_file_bytes} bytes > max {max_bytes} bytes (spool_max_mb = {})",
+                self.policy.limits.spool_max_mb
+            )));
+        }
+
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -864,6 +877,26 @@ impl EngineCore {
             serde_json::from_slice(header_bytes).unwrap_or_default();
 
         Ok((header_map, batch))
+    }
+
+    /// Calculate total bytes of all emergency spool files for this table in directory.
+    pub fn spool_bytes(&self, directory: &Path) -> u64 {
+        let dir = directory.join(&self.policy.table.name);
+        let mut current_bytes = 0u64;
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if let Ok(meta) = entry.metadata() {
+                    if meta.is_file() {
+                        if let Some(ext) = entry.path().extension() {
+                            if ext == "aegisspool" {
+                                current_bytes += meta.len();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        current_bytes
     }
 
     // -----------------------------------------------------------------
@@ -1057,10 +1090,8 @@ impl EngineCore {
             let mut perm_class_key = delta.class_key.clone();
             for nv in &delta.novel_values {
                 let perm_code = st.dictionaries[nv.dimension].get_or_insert(&nv.value);
-                for code in &mut perm_class_key {
-                    if *code == nv.provisional_code {
-                        *code = perm_code;
-                    }
+                if perm_class_key[nv.dimension] == nv.provisional_code {
+                    perm_class_key[nv.dimension] = perm_code;
                 }
             }
 
@@ -1086,10 +1117,8 @@ impl EngineCore {
             let mut perm_class_key = q_delta.class_key.clone();
             for nv in &q_delta.novel_values {
                 let perm_code = st.dictionaries[nv.dimension].get_or_insert(&nv.value);
-                for code in &mut perm_class_key {
-                    if *code == nv.provisional_code {
-                        *code = perm_code;
-                    }
+                if perm_class_key[nv.dimension] == nv.provisional_code {
+                    perm_class_key[nv.dimension] = perm_code;
                 }
             }
             let mut evaluated_vals = Vec::with_capacity(perm_class_key.len());

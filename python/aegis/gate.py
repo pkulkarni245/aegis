@@ -20,6 +20,7 @@ from aegis.exceptions import (
     CapabilityNotSupportedError,
     CommitConflictError,
     CommitFailedError,
+    ConfigurationError,
     EnforcementPointError,
     EnforcementPointWarning,
     IndexInconsistencyError,
@@ -27,7 +28,9 @@ from aegis.exceptions import (
     SnapshotError,
     SnapshotFormatError,
     SnapshotPolicyMismatchError,
+    SpoolFullError,
 )
+from aegis.keys import load_audit_key, load_spool_key
 from aegis.models import AdmissionResult, BatchVerdict
 from aegis.policy import Policy
 from aegis.snapshotter import Snapshotter
@@ -46,11 +49,15 @@ class AegisGate:
         state_dir: str | os.PathLike[str],
         *,
         spool_dir: str | os.PathLike[str] | None = None,
+        spool_key: Optional[bytes] = None,
+        audit_key: Optional[bytes] = None,
     ) -> None:
         self.policy = policy
         self.adapter = adapter
         self.state_dir = Path(state_dir)
         self.spool_dir = Path(spool_dir) if spool_dir is not None else (self.state_dir / "spool")
+        self._spool_key = spool_key
+        self._audit_key = audit_key
 
         self._commit_lock = threading.Lock()
         self._is_open = False
@@ -119,30 +126,15 @@ class AegisGate:
             except CapabilityNotSupportedError:
                 pass
 
-        # 3. Cryptographic keys (AEG-PII-007, AEG-FLT-002)
-        audit_key_env = os.environ.get("AEGIS_AUDIT_KEY")
-        if audit_key_env:
-            try:
-                audit_key: Optional[bytes] = bytes.fromhex(audit_key_env)
-            except ValueError:
-                import base64
-
-                audit_key = base64.b64decode(audit_key_env)
-        else:
+        # 3. Cryptographic keys (AEG-PII-007, AEG-FLT-002, LLR-SPL-002)
+        spool_key, spool_key_id = load_spool_key(self._spool_key)
+        if self.policy.mode == "ENFORCE" and spool_key is None:
+            raise ConfigurationError(
+                "Missing required key: AEGIS_SPOOL_KEY (required in ENFORCE mode)"
+            )
+        audit_key, audit_key_id = load_audit_key(self._audit_key)
+        if audit_key is None:
             audit_key = secrets.token_bytes(32)
-
-        spool_key_env = os.environ.get("AEGIS_SPOOL_KEY")
-        if spool_key_env:
-            try:
-                spool_key: Optional[bytes] = bytes.fromhex(spool_key_env)
-            except ValueError:
-                import base64
-
-                spool_key = base64.b64decode(spool_key_env)
-        else:
-            spool_key = secrets.token_bytes(32)
-
-        spool_key_id = os.environ.get("AEGIS_SPOOL_KEY_ID", "default")
 
         # 4. Instantiate Engine
         self.engine = Engine(
@@ -312,6 +304,13 @@ class AegisGate:
         if self._rebuild_thread is not None and self._rebuild_thread.is_alive():
             self._rebuild_thread.join(timeout=timeout)
 
+    @property
+    def spool_bytes(self) -> int:
+        """Total bytes of emergency spool files on disk (LLR-SPL-003)."""
+        if self.engine is None:
+            return 0
+        return self.engine.spool_bytes(str(self.spool_dir))
+
     def drain_spool(self) -> list[AdmissionResult]:
         """Drain emergency spool files in sequence order (LLR-SPL-005, S16)."""
         if not self._is_open or self.engine is None:
@@ -335,12 +334,21 @@ class AegisGate:
                 continue
             res = self.admit(rb, batch_id=batch_id)
             results.append(res)
-            try:
-                sp_path.unlink()
-                if hasattr(os, "sync"):
-                    os.sync()
-            except Exception as e:
-                logger.warning("Failed to unlink drained spool file %s: %s", sp_path, e)
+            # Delete file only after successful commit (LLR-SPL-005)
+            if res.verdict != BatchVerdict.SPOOLED:
+                try:
+                    sp_path.unlink(missing_ok=True)
+                    # fsync directory per LLR-SPL-005
+                    dir_fd = os.open(
+                        str(table_spool_dir),
+                        os.O_RDONLY | getattr(os, "O_DIRECTORY", 0),
+                    )
+                    try:
+                        os.fsync(dir_fd)
+                    finally:
+                        os.close(dir_fd)
+                except Exception as e:
+                    logger.warning("Failed to unlink drained spool file %s: %s", sp_path, e)
 
         return results
 
@@ -430,7 +438,16 @@ class AegisGate:
         batch: pa.RecordBatch | pa.Table,
         batch_id: str,
     ) -> AdmissionResult:
-        """Evaluate and atomically commit or quarantine an incoming batch."""
+        """Evaluate and atomically commit or quarantine an incoming batch.
+
+        Caller Contract (AEG-FLT-004 / I4):
+        - Any exception, timeout, or process crash means 'not admitted'.
+        - The caller MUST NOT write the batch by other means.
+        - Retries should be submitted through `admit()` with the same `batch_id`
+          (enforced idempotently by the adapter).
+        - If the emergency spool capacity is exceeded, SpoolFullError is raised
+          as back-pressure; data is never dropped.
+        """
         # 1. Validate batch_id
         if not batch_id or len(batch_id) > 200 or not _BATCH_ID_REGEX.match(batch_id):
             raise ValueError(
@@ -450,6 +467,9 @@ class AegisGate:
         except IndexInconsistencyError:
             try:
                 self.engine.spool_write(str(self.spool_dir), batch, batch_id, "INDEX_INCONSISTENCY")
+            except SpoolFullError:
+                self._run_rebuild(reason="index_inconsistency")
+                raise
             except Exception as spool_err:
                 logger.error("Failed to spool batch on IndexInconsistencyError: %s", spool_err)
             self._run_rebuild(reason="index_inconsistency")
@@ -487,11 +507,17 @@ class AegisGate:
                     break
                 except CommitConflictError:
                     if attempt == 3:
+                        if self.policy.mode == "SHADOW":
+                            raise CommitFailedError(
+                                "Commit conflict retry limit exhausted in SHADOW mode"
+                            )
                         # Spool whole batch with ENGINE_FAULT per LLR-ORC-001
                         try:
                             self.engine.spool_write(
                                 str(self.spool_dir), batch, batch_id, "ENGINE_FAULT"
                             )
+                        except SpoolFullError:
+                            raise
                         except Exception as spool_err:
                             raise CommitFailedError(
                                 "Commit conflict exhaustion and spooling also failed"
@@ -521,12 +547,18 @@ class AegisGate:
                                 )
                     expected_watermark = self.engine.watermark()
                 except Exception as exc:
+                    if self.policy.mode == "SHADOW":
+                        raise CommitFailedError(
+                            f"Storage commit failed in SHADOW mode: {exc}"
+                        ) from exc
                     # Non-conflict error from storage: spool whole batch with ENGINE_FAULT
-                    # (LLR-ORC-001)
+                    # (LLR-ORC-001, LLR-SPL-002)
                     try:
                         self.engine.spool_write(
                             str(self.spool_dir), batch, batch_id, "ENGINE_FAULT"
                         )
+                    except SpoolFullError:
+                        raise
                     except Exception as spool_err:
                         raise CommitFailedError(
                             f"Storage commit failed and spooling also failed: {exc}"
@@ -536,22 +568,29 @@ class AegisGate:
                     )
 
             assert commit_res is not None
-            candidates = self.engine.apply(plan, commit_res.new_watermark)
+            if not commit_res.already_committed:
+                candidates = self.engine.apply(plan, commit_res.new_watermark)
+            else:
+                candidates = []
 
         # 5. Outside lock notifications
-        if self._reconciler is not None:
-            self._reconciler.notify(candidates)
-        if self._snapshotter is not None:
-            self._snapshotter.notify(plan.counts.get("admitted", 0))
+        if not commit_res.already_committed:
+            if self._reconciler is not None:
+                self._reconciler.notify(candidates)
+            if self._snapshotter is not None:
+                self._snapshotter.notify(plan.counts.get("admitted", 0))
 
         # 6. Logging per Section 9.2 (no QI/PII literals!)
+        adm_cnt = 0 if commit_res.already_committed else plan.counts.get("admitted", 0)
+        q_cnt = 0 if commit_res.already_committed else plan.counts.get("quarantined", 0)
+        sp_cnt = 0 if commit_res.already_committed else plan.counts.get("spooled", 0)
         logger.info(
             "table=%s batch_id=%s rows=%d admitted=%d quarantined=%d seconds=%.4f",
             self.policy.table_name,
             batch_id,
             batch.num_rows,
-            plan.counts.get("admitted", 0),
-            plan.counts.get("quarantined", 0),
+            adm_cnt,
+            q_cnt,
             plan.elapsed_seconds,
         )
 
@@ -559,9 +598,9 @@ class AegisGate:
             batch_id=batch_id,
             verdict=BatchVerdict(plan.verdict),
             total_records=batch.num_rows,
-            admitted_count=plan.counts.get("admitted", 0),
-            quarantined_count=plan.counts.get("quarantined", 0),
-            spooled_count=plan.counts.get("spooled", 0),
+            admitted_count=adm_cnt,
+            quarantined_count=q_cnt,
+            spooled_count=sp_cnt,
             watermark=commit_res.new_watermark,
             row_verdicts=plan.row_verdicts,
             row_reasons=plan.row_reasons,

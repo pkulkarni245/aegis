@@ -29,6 +29,7 @@ from aegis.exceptions import (
 )
 from aegis.gate import AegisGate
 from aegis.identifiers import verify_identifiers
+from aegis.keys import decode_key, load_audit_key, load_spool_key
 from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
 from aegis.policy import Policy
 from aegis.snapshotter import Snapshotter
@@ -38,6 +39,9 @@ __all__ = [
     "__version__",
     "hash_entity_token",
     "verify_identifiers",
+    "decode_key",
+    "load_spool_key",
+    "load_audit_key",
     "AegisGate",
     "Policy",
     "Snapshotter",

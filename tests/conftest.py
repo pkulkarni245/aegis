@@ -1,7 +1,14 @@
-from __future__ import annotations
+import base64
+import os
 
 import pyarrow as pa
 import pytest
+
+os.environ.setdefault(
+    "AEGIS_SPOOL_KEY",
+    base64.b64encode(b"01234567890123456789012345678901").decode("ascii"),
+)
+os.environ.setdefault("AEGIS_SPOOL_KEY_ID", "default")
 
 
 def pytest_configure(config: pytest.Config) -> None:

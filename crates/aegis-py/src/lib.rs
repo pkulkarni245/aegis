@@ -722,6 +722,12 @@ impl Engine {
         let py_batch = batch_to_pyarrow(py, rb)?;
         Ok((py_dict, py_batch))
     }
+
+    fn spool_bytes(&self, py: Python<'_>, directory: &str) -> PyResult<u64> {
+        let inner = self.inner.clone();
+        let dir = Path::new(directory).to_path_buf();
+        Ok(py.detach(move || inner.spool_bytes(&dir)))
+    }
 }
 
 #[pyfunction]
