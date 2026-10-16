@@ -1,0 +1,16 @@
+[package]
+name = "aegis-py"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+aegis-core = { path = "../aegis-core" }
+pyo3 = { version = "0.30", features = ["abi3-py310"] }
+pyo3-arrow = { version = "0.20", default-features = false }
+arrow-array = "59"
+arrow-schema = "59"
+thiserror = "2.0"
