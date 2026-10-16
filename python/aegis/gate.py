@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -10,7 +11,7 @@ import secrets
 import threading
 import warnings
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Mapping, Optional, Sequence
 
 import pyarrow as pa
 
@@ -33,6 +34,7 @@ from aegis.exceptions import (
 from aegis.keys import load_audit_key, load_spool_key
 from aegis.models import AdmissionResult, BatchVerdict
 from aegis.policy import Policy
+from aegis.reconciler import Reconciler, unpack_quarantined_table
 from aegis.snapshotter import Snapshotter
 
 logger = logging.getLogger("aegis")
@@ -62,7 +64,7 @@ class AegisGate:
         self._commit_lock = threading.Lock()
         self._is_open = False
         self._snapshotter: Optional[Snapshotter] = None
-        self._reconciler: Any = None
+        self._reconciler: Optional[Reconciler] = None
         self._rebuild_thread: Optional[threading.Thread] = None
         self._rebuild_pause_event: Optional[threading.Event] = None
         self.engine: Optional[Engine] = None
@@ -211,8 +213,9 @@ class AegisGate:
             flt = QuarantineFilter(policy_hash=self.engine.policy_hash())
             q_tbl = self.adapter.read_quarantined(flt)
             if q_tbl.num_rows > 0:
-                for b in q_tbl.to_batches():
-                    self.engine.quarantine_load(b)
+                schema = self.adapter.describe_schema()
+                batch, _ = unpack_quarantined_table(q_tbl, schema, keep_audit=True)
+                self.engine.quarantine_load(batch)
         except Exception as e:
             logger.debug("Quarantine load skipped or failed: %s", e)
 
@@ -227,6 +230,13 @@ class AegisGate:
             every_admitted_rows=every_rows,
         )
         self._snapshotter.start()
+
+        # 9. Start background reconciler thread if configured (AEG-QUA-006, LLR-REC-003)
+        rec_cfg = self.policy.raw.get("reconciler")
+        if rec_cfg is not None:
+            rec_period_sec = float(rec_cfg.get("period_seconds", 5.0))
+            self._reconciler = Reconciler(self, period_seconds=rec_period_sec)
+            self._reconciler.start()
 
         self._is_open = True
 
@@ -393,6 +403,8 @@ class AegisGate:
     def _all_policy_columns(self) -> list[str]:
         cols = [q["column"] for q in self.policy.quasi_identifiers]
         for ident in self.policy.identifiers:
+            if ident.get("form") in ("REMOVED", "DIRECT_REMOVED"):
+                continue
             c = ident.get("column")
             if c and c not in cols:
                 cols.append(c)
@@ -402,6 +414,8 @@ class AegisGate:
         for c in self.policy.sensitive_columns:
             if c not in cols:
                 cols.append(c)
+        if self.policy.entity_key and self.policy.entity_key not in cols:
+            cols.append(self.policy.entity_key)
         return cols
 
     def _make_spooled_result(
@@ -607,3 +621,101 @@ class AegisGate:
             counts=plan.counts,
             elapsed_seconds=plan.elapsed_seconds,
         )
+
+    def reconcile(
+        self, candidates: Sequence[str] | None = None
+    ) -> list[AdmissionResult]:
+        """Trigger reconciliation of candidate classes (or all classes) immediately."""
+        if not self._is_open or self.engine is None:
+            return []
+        if self._reconciler is not None:
+            return self._reconciler.reconcile(candidates)
+        rec = Reconciler(self)
+        return rec.reconcile(candidates)
+
+    def reevaluate_quarantine(
+        self,
+        filter_policy_hash: Optional[str] = None,
+        *,
+        limit: Optional[int] = None,
+    ) -> list[AdmissionResult]:
+        """Re-evaluate rows quarantined under previous policy hashes (AEG-QUA-007).
+
+        Rows admitted are committed to protected table and marked RELEASED in quarantine.
+        Rows not admitted remain quarantined under the active policy hash.
+        """
+        if not self._is_open or self.engine is None:
+            return []
+
+        active_hash = self.engine.policy_hash()
+        flt = QuarantineFilter(
+            policy_hash=filter_policy_hash,
+            state="QUARANTINED",
+            reason=None,
+            limit=limit,
+        )
+        q_tbl = self.adapter.read_quarantined(flt)
+        if q_tbl.num_rows == 0:
+            return []
+
+        if filter_policy_hash is None and "_aegis_policy_hash" in q_tbl.schema.names:
+            import pyarrow.compute as pc
+
+            mask = pc.not_equal(q_tbl["_aegis_policy_hash"], active_hash)
+            q_tbl = q_tbl.filter(mask)
+            if q_tbl.num_rows == 0:
+                return []
+
+        schema = self.adapter.describe_schema()
+        clean_batch, row_ids = unpack_quarantined_table(q_tbl, schema, keep_audit=False)
+        if clean_batch.num_rows == 0:
+            return []
+
+        results: list[AdmissionResult] = []
+        caps = self.adapter.capabilities()
+        chunk_size = 1000
+
+        for offset in range(0, clean_batch.num_rows, chunk_size):
+            chunk = clean_batch.slice(offset, min(chunk_size, clean_batch.num_rows - offset))
+            chunk_row_ids = row_ids[offset : offset + chunk.num_rows]
+            ids_hash = hashlib.sha256("".join(chunk_row_ids).encode()).hexdigest()[:20]
+            reeval_batch_id = f"reeval-{ids_hash}"
+
+            plan = self.engine.evaluate(
+                chunk,
+                reeval_batch_id,
+                batch_id_column=caps.batch_id_column,
+                path="auto",
+                release=False,
+            )
+
+            adm_cnt = plan.counts.get("admitted", 0)
+            with self._commit_lock:
+                expected_watermark = self.engine.watermark()
+                commit_res = self.adapter.commit(
+                    plan.admitted,
+                    plan.quarantined,
+                    reeval_batch_id,
+                    expected_watermark=expected_watermark,
+                    metadata={"reevaluate": "true", "active_policy": active_hash},
+                    released_row_ids=chunk_row_ids,
+                )
+                if not commit_res.already_committed:
+                    self.engine.apply(plan, commit_res.new_watermark)
+
+            res = AdmissionResult(
+                batch_id=reeval_batch_id,
+                verdict=BatchVerdict(plan.verdict),
+                total_records=chunk.num_rows,
+                admitted_count=adm_cnt,
+                quarantined_count=plan.counts.get("quarantined", 0),
+                spooled_count=plan.counts.get("spooled", 0),
+                watermark=commit_res.new_watermark,
+                row_verdicts=plan.row_verdicts,
+                row_reasons=plan.row_reasons,
+                counts=plan.counts,
+                elapsed_seconds=plan.elapsed_seconds,
+            )
+            results.append(res)
+
+        return results

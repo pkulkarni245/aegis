@@ -232,17 +232,21 @@ class DuckDBAdapter(StorageAdapter):
         cur.execute("BEGIN TRANSACTION")
         wm = str(self.current_watermark())
 
-        col_str = ", ".join(columns) if columns else "*"
+        empty_schema = self.describe_schema()
+        sub_cols = (
+            [c for c in columns if c in empty_schema.names]
+            if columns
+            else list(empty_schema.names)
+        )
         tbl_exists = self._table_exists(cur, self.schema, self.table)
 
         if not tbl_exists:
             cur.execute("COMMIT")
-            empty_schema = self.describe_schema()
-            sub_cols = [c for c in columns if c in empty_schema.names]
             sub_schema = pa.schema([empty_schema.field(c) for c in sub_cols])
             reader = pa.RecordBatchReader.from_batches(sub_schema, [])
             return wm, reader
 
+        col_str = ", ".join(f'"{c}"' for c in sub_cols) if sub_cols else "*"
         query = f"SELECT {col_str} FROM {self.schema}.{self.table}"
         inner_reader = cur.execute(query).arrow(65536)
         schema = inner_reader.schema
@@ -465,8 +469,12 @@ class DuckDBAdapter(StorageAdapter):
             empty_schema = self.describe_schema()
             return pa.Table.from_batches([], schema=empty_schema)
 
-        clauses = ["_aegis_policy_hash = ?"]
-        params: list[Any] = [flt.policy_hash]
+        clauses: list[str] = []
+        params: list[Any] = []
+
+        if flt.policy_hash is not None:
+            clauses.append("_aegis_policy_hash = ?")
+            params.append(flt.policy_hash)
 
         if flt.state is not None:
             clauses.append("_aegis_state = ?")
@@ -481,9 +489,9 @@ class DuckDBAdapter(StorageAdapter):
             clauses.append(f"_aegis_class_id IN ({placeholders})")
             params.extend(flt.class_ids)
 
-        where_sql = " AND ".join(clauses)
+        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         limit_sql = f" LIMIT {flt.limit}" if flt.limit is not None else ""
-        query = f"SELECT * FROM {self.quarantine_schema}.{q_table} WHERE {where_sql}{limit_sql}"
+        query = f"SELECT * FROM {self.quarantine_schema}.{q_table}{where_sql}{limit_sql}"
 
         reader = con.execute(query, params).arrow()
         return reader.read_all()

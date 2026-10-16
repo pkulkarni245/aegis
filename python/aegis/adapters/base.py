@@ -46,10 +46,23 @@ class Stage1Bounds:
     coverage_ok: bool
 
 
+AUDIT_COLUMNS: frozenset[str] = frozenset({
+    "_aegis_row_id",
+    "_aegis_batch_id",
+    "_aegis_policy_hash",
+    "_aegis_reason",
+    "_aegis_quarantined_at",
+    "_aegis_class_id",
+    "_aegis_state",
+    "_aegis_released_at",
+    "_aegis_release_batch_id",
+})
+
+
 @dataclass(frozen=True)
 class QuarantineFilter:
-    policy_hash: str
-    state: str = "QUARANTINED"
+    policy_hash: Optional[str] = None
+    state: Optional[str] = "QUARANTINED"
     reason: Optional[str] = "BELOW_K"
     class_ids: Optional[Sequence[str]] = None
     limit: Optional[int] = None

@@ -640,10 +640,23 @@ impl Engine {
         catch_and_map(py, move || py.detach(move || inner.quarantine_load(&rb)))
     }
 
-    fn release_ready(&self, py: Python<'_>, class_ids: Vec<String>) -> PyResult<Vec<String>> {
+    #[pyo3(signature = (class_ids=None))]
+    fn release_ready(
+        &self,
+        py: Python<'_>,
+        class_ids: Option<Vec<String>>,
+    ) -> PyResult<Vec<String>> {
         let inner = self.inner.clone();
         catch_and_map(py, move || {
-            py.detach(move || inner.release_ready(&class_ids))
+            py.detach(move || inner.release_ready(class_ids.as_deref()))
+        })
+    }
+
+    fn quarantine_remove(&self, py: Python<'_>, class_id: &str) -> PyResult<Option<usize>> {
+        let inner = self.inner.clone();
+        let cid = class_id.to_string();
+        catch_and_map(py, move || {
+            py.detach(move || Ok(inner.quarantine_remove(&cid)))
         })
     }
 

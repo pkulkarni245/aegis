@@ -22,11 +22,16 @@ use smallvec::SmallVec;
 use crate::build::{BaselineReport, Stage2Builder};
 use crate::class_key::{compute_class_id, encode_canonical_class_bytes, ClassKey};
 use crate::dictionary::Dictionary;
+use crate::entity::hash_entity_token;
 use crate::error::CoreError;
 use crate::gate::{evaluate_batch, EvalOptions, EvaluationPlan, QuarantineDelta};
+use crate::generalize::generalize_value;
+use crate::ingest::ingest_array_column;
+use crate::normalize::normalize_value;
 use crate::policy::{compute_policy_hash, compute_schema_signature, to_hex, Policy, SubjectModel};
 use crate::stage1::{morton_encode, Stage1Index};
 use crate::trie::Trie;
+use crate::value::Value;
 
 /// Magic bytes for snapshot file header.
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"AEGISSNP";
@@ -57,6 +62,17 @@ pub struct QuarantinedClass {
     pub row_ids: Vec<String>,
 }
 
+impl QuarantinedClass {
+    pub fn remove_rows(&mut self, row_ids: &[String]) -> usize {
+        let set: hashbrown::HashSet<&str> = row_ids.iter().map(|s| s.as_str()).collect();
+        let orig_len = self.row_ids.len();
+        self.row_ids.retain(|r| !set.contains(r.as_str()));
+        let removed = orig_len - self.row_ids.len();
+        self.row_count = self.row_count.saturating_sub(removed as u32);
+        removed
+    }
+}
+
 /// Quarantine index tracking quarantined classes and rows (LLR-ENG-001, AEG-QUA-003).
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct QuarantineIndex {
@@ -79,17 +95,31 @@ impl QuarantineIndex {
                 entities: SmallVec::new(),
                 row_ids: Vec::new(),
             });
-        entry.row_count += delta.rows;
         for &ent in &delta.entities {
             if !entry.entities.contains(&ent) {
                 entry.entities.push(ent);
             }
         }
-        for rid in &delta.row_ids {
-            entry.row_ids.push(rid.clone());
+        if delta.row_ids.is_empty() {
+            entry.row_count += delta.rows;
+        } else {
+            for rid in &delta.row_ids {
+                if !entry.row_ids.contains(rid) {
+                    entry.row_ids.push(rid.clone());
+                    entry.row_count += 1;
+                }
+            }
         }
         self.class_id_to_key
             .insert(class_id, delta.class_key.clone());
+    }
+
+    pub fn remove_class_by_id(&mut self, class_id: &str) -> Option<QuarantinedClass> {
+        if let Some(ck) = self.class_id_to_key.remove(class_id) {
+            self.classes.remove(&ck)
+        } else {
+            None
+        }
     }
 
     pub fn remove_class(&mut self, class_key: &ClassKey) -> Option<QuarantinedClass> {
@@ -99,6 +129,21 @@ impl QuarantineIndex {
         } else {
             None
         }
+    }
+
+    pub fn remove_rows_for_class(&mut self, class_id: &str, row_ids: &[String]) -> usize {
+        if let Some(ck) = self.class_id_to_key.get(class_id) {
+            if let Some(qc) = self.classes.get_mut(ck) {
+                let removed = qc.remove_rows(row_ids);
+                if qc.row_count == 0 || qc.row_ids.is_empty() {
+                    let ck_clone = ck.clone();
+                    self.classes.remove(&ck_clone);
+                    self.class_id_to_key.remove(class_id);
+                }
+                return removed;
+            }
+        }
+        0
     }
 
     pub fn has_class(&self, class_key: &ClassKey) -> bool {
@@ -111,6 +156,26 @@ impl QuarantineIndex {
 
     pub fn open_rows(&self) -> u64 {
         self.classes.values().map(|qc| qc.row_count as u64).sum()
+    }
+
+    pub fn memory_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>();
+        bytes += self.classes.capacity()
+            * (std::mem::size_of::<ClassKey>() + std::mem::size_of::<QuarantinedClass>());
+        bytes += self.class_id_to_key.capacity()
+            * (std::mem::size_of::<String>() + std::mem::size_of::<ClassKey>());
+        for (ck, qc) in &self.classes {
+            bytes += ck.capacity() * std::mem::size_of::<u32>();
+            bytes += qc.class_id.capacity();
+            if qc.entities.spilled() {
+                bytes += qc.entities.capacity() * std::mem::size_of::<u128>();
+            }
+            bytes += qc.row_ids.capacity() * std::mem::size_of::<String>();
+            for r in &qc.row_ids {
+                bytes += r.capacity();
+            }
+        }
+        bytes
     }
 }
 
@@ -1106,7 +1171,9 @@ impl EngineCore {
 
             // 3. Check if touched class has quarantined rows
             if let Some(cid) = st.quarantine_index.get_class_id(&perm_class_key) {
-                candidate_class_ids.push(cid.to_string());
+                if !candidate_class_ids.iter().any(|c| c == cid) {
+                    candidate_class_ids.push(cid.to_string());
+                }
             }
         }
 
@@ -1133,8 +1200,27 @@ impl EngineCore {
             let canonical_bytes = encode_canonical_class_bytes(&sig_bytes, &evaluated_vals);
             let class_id = compute_class_id(&audit_key_bytes, &canonical_bytes);
             let mut perm_q_delta = q_delta.clone();
-            perm_q_delta.class_key = perm_class_key;
-            st.quarantine_index.add_delta(&perm_q_delta, class_id);
+            perm_q_delta.class_key = perm_class_key.clone();
+            st.quarantine_index
+                .add_delta(&perm_q_delta, class_id.clone());
+
+            // Check if release condition may now hold (LLR-ENG-003, LLR-REC-002)
+            if let Some(qc) = st.quarantine_index.classes.get(&perm_class_key) {
+                let ready = if is_entity {
+                    let (admitted, _hist, _new_ents) = st.trie.evaluate_class_entity_admission(
+                        &perm_class_key,
+                        &qc.entities,
+                        self.policy.k,
+                    );
+                    admitted
+                } else {
+                    let trie_count = st.trie.lookup(&perm_class_key);
+                    trie_count + qc.row_count >= self.policy.k
+                };
+                if ready && !candidate_class_ids.iter().any(|c| c == &class_id) {
+                    candidate_class_ids.push(class_id);
+                }
+            }
         }
 
         // 5. Increment sequence and set watermark
@@ -1163,40 +1249,186 @@ impl EngineCore {
         let cid_col = batch.column(cid_idx).as_string::<i32>();
         let rid_col = batch.column(rid_idx).as_string::<i32>();
 
+        let state_col = batch
+            .schema()
+            .index_of("_aegis_state")
+            .ok()
+            .map(|i| batch.column(i).as_string::<i32>());
+        let reason_col = batch
+            .schema()
+            .index_of("_aegis_reason")
+            .ok()
+            .map(|i| batch.column(i).as_string::<i32>());
+
+        let all_qis_present = self
+            .policy
+            .quasi_identifiers
+            .iter()
+            .all(|qi| batch.schema().index_of(&qi.column).is_ok());
+
         let mut st = self.state.write();
-        for r in 0..num_rows {
-            let class_id = cid_col.value(r).to_string();
-            let row_id = rid_col.value(r).to_string();
-            // Store under dummy class key or mapped key
-            let ck: ClassKey = smallvec::smallvec![r as u32];
-            let qd = QuarantineDelta {
-                class_key: ck,
-                novel_values: Vec::new(),
-                rows: 1,
-                entities: SmallVec::new(),
-                row_ids: vec![row_id],
+        let is_entity = self.policy.subject_model == SubjectModel::Entity;
+        let mut loaded = 0;
+
+        if all_qis_present {
+            let num_qis = self.policy.quasi_identifiers.len();
+            let mut normalized_qi_values: Vec<Vec<Value>> = Vec::with_capacity(num_qis);
+
+            for qi in &self.policy.quasi_identifiers {
+                let col_idx = batch.schema().index_of(&qi.column).unwrap();
+                let col_arr = batch.column(col_idx);
+                let raw_vals = ingest_array_column(col_arr, qi.qi_type, &qi.column)?;
+
+                let mut col_vals = Vec::with_capacity(num_rows);
+                for v_res in raw_vals {
+                    let v = v_res.unwrap_or(Value::Null);
+                    let norm = normalize_value(&v, qi.normalize.as_ref()).unwrap_or(Value::Null);
+                    let gen =
+                        generalize_value(&norm, qi.generalize.as_ref()).unwrap_or(Value::Null);
+                    col_vals.push(gen);
+                }
+                normalized_qi_values.push(col_vals);
+            }
+
+            let entity_col_idx = if is_entity {
+                self.policy
+                    .entity_key
+                    .as_ref()
+                    .and_then(|ek| batch.schema().index_of(ek).ok())
+            } else {
+                None
             };
-            st.quarantine_index.add_delta(&qd, class_id);
+
+            for r in 0..num_rows {
+                if let Some(sc) = state_col {
+                    if !sc.value(r).eq_ignore_ascii_case("QUARANTINED") {
+                        continue;
+                    }
+                }
+                if let Some(rc) = reason_col {
+                    if !rc.value(r).eq_ignore_ascii_case("BELOW_K") {
+                        continue;
+                    }
+                }
+
+                let class_id = cid_col.value(r).to_string();
+                let row_id = rid_col.value(r).to_string();
+
+                let mut ck = ClassKey::with_capacity(num_qis);
+                for (dim, col_vals) in normalized_qi_values.iter().enumerate() {
+                    let perm_code = st.dictionaries[dim].get_or_insert(&col_vals[r]);
+                    ck.push(perm_code);
+                }
+
+                let mut entities = SmallVec::new();
+                if let Some(ek_idx) = entity_col_idx {
+                    let col = batch.column(ek_idx);
+                    if !col.is_null(r) {
+                        let ent_str = if col.data_type() == &arrow_schema::DataType::Utf8 {
+                            col.as_string::<i32>().value(r)
+                        } else {
+                            ""
+                        };
+                        entities.push(hash_entity_token(ent_str));
+                    }
+                }
+
+                let qd = QuarantineDelta {
+                    class_key: ck,
+                    novel_values: Vec::new(),
+                    rows: 1,
+                    entities,
+                    row_ids: vec![row_id],
+                };
+                st.quarantine_index.add_delta(&qd, class_id);
+                loaded += 1;
+            }
+        } else {
+            for r in 0..num_rows {
+                if let Some(sc) = state_col {
+                    if !sc.value(r).eq_ignore_ascii_case("QUARANTINED") {
+                        continue;
+                    }
+                }
+                if let Some(rc) = reason_col {
+                    if !rc.value(r).eq_ignore_ascii_case("BELOW_K") {
+                        continue;
+                    }
+                }
+
+                let class_id = cid_col.value(r).to_string();
+                let row_id = rid_col.value(r).to_string();
+
+                let ck = st
+                    .quarantine_index
+                    .class_id_to_key
+                    .get(&class_id)
+                    .cloned()
+                    .unwrap_or_else(|| smallvec::smallvec![r as u32]);
+
+                let qd = QuarantineDelta {
+                    class_key: ck,
+                    novel_values: Vec::new(),
+                    rows: 1,
+                    entities: SmallVec::new(),
+                    row_ids: vec![row_id],
+                };
+                st.quarantine_index.add_delta(&qd, class_id);
+                loaded += 1;
+            }
         }
 
-        Ok(num_rows)
+        Ok(loaded)
     }
 
-    pub fn release_ready(&self, class_ids: &[String]) -> Result<Vec<String>, CoreError> {
+    pub fn release_ready(&self, class_ids: Option<&[String]>) -> Result<Vec<String>, CoreError> {
         let st = self.state.read();
         let k = self.policy.k;
+        let is_entity = self.policy.subject_model == SubjectModel::Entity;
         let mut ready = Vec::new();
 
-        for cid in class_ids {
-            if let Some(ck) = st.quarantine_index.class_id_to_key.get(cid) {
-                let count = st.trie.lookup(ck);
-                if count >= k {
-                    ready.push(cid.clone());
+        let candidate_cids: Vec<String> = match class_ids {
+            Some(ids) => ids.to_vec(),
+            None => st
+                .quarantine_index
+                .class_id_to_key
+                .keys()
+                .cloned()
+                .collect(),
+        };
+
+        for cid in candidate_cids {
+            if let Some(ck) = st.quarantine_index.class_id_to_key.get(&cid) {
+                if let Some(qc) = st.quarantine_index.classes.get(ck) {
+                    if is_entity {
+                        let (admitted, _hist, _new_ents) =
+                            st.trie.evaluate_class_entity_admission(ck, &qc.entities, k);
+                        if admitted {
+                            ready.push(cid);
+                        }
+                    } else {
+                        let trie_count = st.trie.lookup(ck);
+                        if trie_count + qc.row_count >= k {
+                            ready.push(cid);
+                        }
+                    }
                 }
             }
         }
 
         Ok(ready)
+    }
+
+    pub fn quarantine_remove(&self, class_id: &str) -> Option<usize> {
+        let mut st = self.state.write();
+        st.quarantine_index
+            .remove_class_by_id(class_id)
+            .map(|qc| qc.row_count as usize)
+    }
+
+    pub fn quarantine_remove_rows(&self, class_id: &str, row_ids: &[String]) -> usize {
+        let mut st = self.state.write();
+        st.quarantine_index.remove_rows_for_class(class_id, row_ids)
     }
 
     // -----------------------------------------------------------------
@@ -1239,6 +1471,7 @@ impl EngineCore {
         for d in &st.dictionaries {
             total += d.len() * 32;
         }
+        total += st.quarantine_index.memory_bytes();
         total
     }
 

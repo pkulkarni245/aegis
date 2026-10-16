@@ -32,6 +32,7 @@ from aegis.identifiers import verify_identifiers
 from aegis.keys import decode_key, load_audit_key, load_spool_key
 from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
 from aegis.policy import Policy
+from aegis.reconciler import Reconciler
 from aegis.snapshotter import Snapshotter
 
 __version__ = "0.1.0"
@@ -44,6 +45,7 @@ __all__ = [
     "load_audit_key",
     "AegisGate",
     "Policy",
+    "Reconciler",
     "Snapshotter",
     "AdmissionResult",
     "BatchVerdict",

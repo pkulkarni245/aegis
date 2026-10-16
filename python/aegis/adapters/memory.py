@@ -304,16 +304,21 @@ class MemoryAdapter(StorageAdapter):
             return pa.Table.from_batches([])
 
         tbl = self._quarantine_table
-        mask = pc.equal(tbl["_aegis_policy_hash"], flt.policy_hash)
+        mask = None
+        if flt.policy_hash is not None:
+            mask = pc.equal(tbl["_aegis_policy_hash"], flt.policy_hash)
         if flt.state is not None:
-            mask = pc.and_(mask, pc.equal(tbl["_aegis_state"], flt.state))
+            cond = pc.equal(tbl["_aegis_state"], flt.state)
+            mask = pc.and_(mask, cond) if mask is not None else cond
         if flt.reason is not None:
-            mask = pc.and_(mask, pc.equal(tbl["_aegis_reason"], flt.reason))
+            cond = pc.equal(tbl["_aegis_reason"], flt.reason)
+            mask = pc.and_(mask, cond) if mask is not None else cond
         if flt.class_ids is not None:
             class_id_set = pa.array(list(flt.class_ids), type=pa.string())
-            mask = pc.and_(mask, pc.is_in(tbl["_aegis_class_id"], value_set=class_id_set))
+            cond = pc.is_in(tbl["_aegis_class_id"], value_set=class_id_set)
+            mask = pc.and_(mask, cond) if mask is not None else cond
 
-        filtered = tbl.filter(mask)
+        filtered = tbl.filter(mask) if mask is not None else tbl
         if flt.limit is not None:
             filtered = filtered.slice(0, flt.limit)
         return filtered
