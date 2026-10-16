@@ -883,6 +883,23 @@ impl EngineCore {
         Ok(())
     }
 
+    pub fn corrupt_trie_for_tests(&self, batch: &RecordBatch, delta: u32) -> Result<(), CoreError> {
+        let ingested = crate::ingest::ingest_record_batch(batch, &self.policy)?;
+        let num_qis = self.policy.quasi_identifiers.len();
+        let mut st = self.state.write();
+
+        for raw_vals in ingested.rows.into_iter().flatten() {
+            let mut key = SmallVec::with_capacity(num_qis);
+            for (dim, qi) in self.policy.quasi_identifiers.iter().enumerate() {
+                let proc_val = crate::build::process_qi_value(&raw_vals[dim], qi)?;
+                let code = st.dictionaries[dim].get_or_insert(&proc_val);
+                key.push(code);
+            }
+            st.trie.insert_or_add(&key, delta)?;
+        }
+        Ok(())
+    }
+
     pub fn stage1_status(&self) -> HashMap<String, serde_json::Value> {
         let st = self.state.read();
         let mut m = HashMap::new();

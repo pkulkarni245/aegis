@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -21,9 +22,15 @@ from aegis.exceptions import (
     CommitFailedError,
     EnforcementPointError,
     EnforcementPointWarning,
+    IndexInconsistencyError,
+    SnapshotCorruptError,
+    SnapshotError,
+    SnapshotFormatError,
+    SnapshotPolicyMismatchError,
 )
 from aegis.models import AdmissionResult, BatchVerdict
 from aegis.policy import Policy
+from aegis.snapshotter import Snapshotter
 
 logger = logging.getLogger("aegis")
 _BATCH_ID_REGEX = re.compile(r"^[A-Za-z0-9._:#-]+$")
@@ -47,8 +54,10 @@ class AegisGate:
 
         self._commit_lock = threading.Lock()
         self._is_open = False
-        self._snapshotter: Any = None
+        self._snapshotter: Optional[Snapshotter] = None
         self._reconciler: Any = None
+        self._rebuild_thread: Optional[threading.Thread] = None
+        self._rebuild_pause_event: Optional[threading.Event] = None
         self.engine: Optional[Engine] = None
 
     def __enter__(self) -> AegisGate:
@@ -58,7 +67,7 @@ class AegisGate:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def open(self) -> None:
+    def open(self, *, async_rebuild: bool = False) -> None:
         """Open storage, recover from snapshot or baseline, load bounds, and start threads."""
         if self._is_open:
             return
@@ -143,29 +152,99 @@ class AegisGate:
             spool_key_id=spool_key_id,
         )
 
-        # 5. Snapshot recovery or cold start (Section 12.3, LLR-SNP-003)
+        # Start in degraded mode during recovery (AEG-PER-004, Section 12.3)
+        self.engine.enter_degraded("startup")
+
+        # 5. Load Stage 1 bounds if enabled
+        self._load_stage1_bounds()
+
+        # 6. Snapshot recovery or cold start (Section 12.3, LLR-SNP-003, AEG-PER-004)
         snap_dir = self.state_dir / "snapshots"
         snap_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         snap_path = snap_dir / f"{self.policy.table_name}.aegissnap"
 
-        if snap_path.exists():
-            hdr = self.engine.load_snapshot(str(snap_path))
-            snap_wm = str(hdr["watermark"])
-            if self.adapter.capabilities().change_feed:
-                cols = self._all_policy_columns()
-                for cs in self.adapter.stream_changes(snap_wm, cols):
-                    self.engine.apply_changes(cs.watermark, cs.inserted, cs.deleted)
-        else:
-            cols = self._all_policy_columns()
-            wm, reader = self.adapter.open_snapshot(cols)
-            self.engine.build_begin(wm)
-            for batch in reader:
-                if batch.num_rows > 0:
-                    self.engine.build_feed(batch)
-            self.engine.build_finish()
+        need_rebuild = False
+        rebuild_reason = "cold_start"
 
-        # 6. Load Stage 1 bounds if enabled
-        if self.policy.stage1_enabled and self.adapter.capabilities().stage1_bounds:
+        if snap_path.exists():
+            try:
+                hdr = self.engine.load_snapshot(str(snap_path))
+                snap_wm = str(hdr["watermark"])
+                if self.adapter.capabilities().change_feed:
+                    cols = self._all_policy_columns()
+                    for cs in self.adapter.stream_changes(snap_wm, cols):
+                        self.engine.apply_changes(cs.watermark, cs.inserted, cs.deleted)
+                    self.engine.leave_degraded()
+                elif str(self.adapter.current_watermark()) == snap_wm:
+                    self.engine.leave_degraded()
+                else:
+                    need_rebuild = True
+                    rebuild_reason = "watermark_mismatch_no_change_feed"
+            except (
+                SnapshotFormatError,
+                SnapshotCorruptError,
+                SnapshotPolicyMismatchError,
+                SnapshotError,
+            ) as e:
+                logger.warning("Snapshot load failed (%s), falling back to storage rebuild", e)
+                need_rebuild = True
+                rebuild_reason = "corrupt_snapshot"
+            except Exception as e:
+                logger.warning(
+                    "Unexpected snapshot load failure (%s), falling back to storage rebuild", e
+                )
+                need_rebuild = True
+                rebuild_reason = "load_error"
+        else:
+            need_rebuild = True
+            rebuild_reason = "no_snapshot"
+
+        if need_rebuild:
+            if async_rebuild:
+                self._rebuild_thread = threading.Thread(
+                    target=self._run_rebuild,
+                    args=(rebuild_reason,),
+                    name="aegis-rebuild",
+                    daemon=True,
+                )
+                self._rebuild_thread.start()
+            else:
+                self._run_rebuild(rebuild_reason)
+        else:
+            # Refresh bounds stamped with recovered sequence
+            self._load_stage1_bounds()
+
+        # 7. Load Quarantine Index (LLR-REC-001)
+        try:
+            flt = QuarantineFilter(policy_hash=self.engine.policy_hash())
+            q_tbl = self.adapter.read_quarantined(flt)
+            if q_tbl.num_rows > 0:
+                for b in q_tbl.to_batches():
+                    self.engine.quarantine_load(b)
+        except Exception as e:
+            logger.debug("Quarantine load skipped or failed: %s", e)
+
+        # 8. Start background snapshotter thread (AEG-PER-002, LLR-SNP-004)
+        snap_cfg = self.policy.raw.get("snapshot", {})
+        interval_sec = float(snap_cfg.get("interval_seconds", 60.0))
+        every_rows = int(snap_cfg.get("every_admitted_rows", 100_000))
+        self._snapshotter = Snapshotter(
+            self.engine,
+            snap_path,
+            interval_seconds=interval_sec,
+            every_admitted_rows=every_rows,
+        )
+        self._snapshotter.start()
+
+        self._is_open = True
+
+    def _load_stage1_bounds(self) -> None:
+        """Load or refresh Stage 1 bounds from adapter stamped with current engine sequence."""
+        if (
+            self.policy.stage1_enabled
+            and self.adapter.capabilities().stage1_bounds
+            and self.engine is not None
+        ):
             try:
                 numeric_qis = [
                     q["column"]
@@ -181,17 +260,89 @@ class AegisGate:
             except Exception as e:
                 logger.debug("Stage 1 bounds load skipped or failed: %s", e)
 
-        # 7. Load Quarantine Index (LLR-REC-001)
-        try:
-            flt = QuarantineFilter(policy_hash=self.engine.policy_hash())
-            q_tbl = self.adapter.read_quarantined(flt)
-            if q_tbl.num_rows > 0:
-                for b in q_tbl.to_batches():
-                    self.engine.quarantine_load(b)
-        except Exception as e:
-            logger.debug("Quarantine load skipped or failed: %s", e)
+    def _run_rebuild(self, reason: str = "rebuild") -> None:
+        """Perform storage rebuild to populate Stage 2 trie and baseline report.
 
-        self._is_open = True
+        Covers AEG-PER-004 and LLR-BLD-001..004.
+        """
+        assert self.engine is not None
+        self.engine.enter_degraded(reason)
+        cols = self._all_policy_columns()
+        wm, reader = self.adapter.open_snapshot(cols)
+        self.engine.build_begin(wm)
+        for batch in reader:
+            if batch.num_rows > 0:
+                self.engine.build_feed(batch)
+        report = self.engine.build_finish()
+
+        # Save baseline report (LLR-BLD-004, AEG-PER-006)
+        try:
+            reports_dir = self.state_dir / "reports"
+            reports_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            safe_wm = wm.replace("/", "_")
+            report_path = reports_dir / f"baseline-{safe_wm}.json"
+            fd = os.open(str(report_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with open(fd, "w", encoding="utf-8") as f:
+                json.dump(report, f, indent=2)
+        except Exception as e:
+            logger.warning("Failed to write baseline report: %s", e)
+
+        # If test wants to pause before finalizing rebuild
+        if self._rebuild_pause_event is not None:
+            self._rebuild_pause_event.wait()
+
+        # Catch up change feed if supported
+        if self.adapter.capabilities().change_feed:
+            with self._commit_lock:
+                while True:
+                    cur_wm = self.engine.watermark()
+                    changes = list(self.adapter.stream_changes(cur_wm, cols))
+                    if not changes:
+                        break
+                    for cs in changes:
+                        self.engine.apply_changes(cs.watermark, cs.inserted, cs.deleted)
+                self.engine.leave_degraded()
+        else:
+            self.engine.leave_degraded()
+
+        self._load_stage1_bounds()
+
+    def wait_for_rebuild(self, timeout: float | None = None) -> None:
+        """Wait for background storage rebuild to finish, if running."""
+        if self._rebuild_thread is not None and self._rebuild_thread.is_alive():
+            self._rebuild_thread.join(timeout=timeout)
+
+    def drain_spool(self) -> list[AdmissionResult]:
+        """Drain emergency spool files in sequence order (LLR-SPL-005, S16)."""
+        if not self._is_open or self.engine is None:
+            raise RuntimeError("AegisGate must be opened before draining spool")
+
+        table_spool_dir = self.spool_dir / self.policy.table_name
+        if not table_spool_dir.exists():
+            return []
+
+        spool_files = sorted(table_spool_dir.glob("*.aegisspool"))
+        results: list[AdmissionResult] = []
+
+        for sp_path in spool_files:
+            try:
+                hdr, rb = self.engine.spool_read(str(sp_path))
+            except Exception as e:
+                logger.warning("Failed to read spool file %s: %s", sp_path, e)
+                continue
+            batch_id = str(hdr.get("batch_id", ""))
+            if not batch_id:
+                continue
+            res = self.admit(rb, batch_id=batch_id)
+            results.append(res)
+            try:
+                sp_path.unlink()
+                if hasattr(os, "sync"):
+                    os.sync()
+            except Exception as e:
+                logger.warning("Failed to unlink drained spool file %s: %s", sp_path, e)
+
+        return results
 
     def close(self) -> None:
         """Stop background threads, write final snapshot, and close adapter."""
@@ -205,8 +356,7 @@ class AegisGate:
         if self._snapshotter is not None:
             self._snapshotter.stop()
             self._snapshotter = None
-
-        if self.engine is not None:
+        elif self.engine is not None:
             snap_dir = self.state_dir / "snapshots"
             snap_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
             snap_path = snap_dir / f"{self.policy.table_name}.aegissnap"
@@ -215,14 +365,22 @@ class AegisGate:
             except Exception as e:
                 logger.warning("Failed to write final snapshot: %s", e)
 
+        if self._rebuild_thread is not None and self._rebuild_thread.is_alive():
+            self._rebuild_thread.join(timeout=5.0)
+            self._rebuild_thread = None
+
         self.adapter.close()
         self._is_open = False
 
     def get_metrics(self) -> dict[str, float]:
         """Return engine and gate metrics."""
+        m: dict[str, float] = {}
         if self.engine is not None:
-            return self.engine.metrics()
-        return {}
+            m.update(self.engine.metrics())
+        if self._snapshotter is not None:
+            m["snapshot_count"] = float(self._snapshotter.snapshot_count)
+            m["snapshot_failures"] = float(self._snapshotter.failure_count)
+        return m
 
     def _all_policy_columns(self) -> list[str]:
         cols = [q["column"] for q in self.policy.quasi_identifiers]
@@ -287,12 +445,23 @@ class AegisGate:
         # Batch refusals (SchemaMismatch, UnclassifiedColumn, ScrubVerification, BatchRejected)
         # propagate to caller without writing or spooling (LLR-ORC-002).
         opts_batch_id_column = self.adapter.capabilities().batch_id_column
-        plan = self.engine.evaluate(batch, batch_id, batch_id_column=opts_batch_id_column)
+        try:
+            plan = self.engine.evaluate(batch, batch_id, batch_id_column=opts_batch_id_column)
+        except IndexInconsistencyError:
+            try:
+                self.engine.spool_write(str(self.spool_dir), batch, batch_id, "INDEX_INCONSISTENCY")
+            except Exception as spool_err:
+                logger.error("Failed to spool batch on IndexInconsistencyError: %s", spool_err)
+            self._run_rebuild(reason="index_inconsistency")
+            raise
 
         # 3. Spool plan.spooled rows (e.g. from memory pressure or degraded mode)
         if plan.spooled is not None and plan.spooled.num_rows > 0:
+            spool_reason = (
+                "DEGRADED_MODE" if self.engine.degraded() is not None else "MEMORY_PRESSURE"
+            )
             self.engine.spool_write(
-                str(self.spool_dir), plan.spooled, f"{batch_id}#spool", "MEMORY_PRESSURE"
+                str(self.spool_dir), plan.spooled, f"{batch_id}#spool", spool_reason
             )
 
         # 4. Commit and apply under commit lock

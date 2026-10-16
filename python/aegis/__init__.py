@@ -31,6 +31,7 @@ from aegis.gate import AegisGate
 from aegis.identifiers import verify_identifiers
 from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
 from aegis.policy import Policy
+from aegis.snapshotter import Snapshotter
 
 __version__ = "0.1.0"
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "verify_identifiers",
     "AegisGate",
     "Policy",
+    "Snapshotter",
     "AdmissionResult",
     "BatchVerdict",
     "RowVerdict",

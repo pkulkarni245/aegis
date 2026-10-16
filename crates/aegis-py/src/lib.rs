@@ -566,6 +566,19 @@ impl Engine {
         json_value_to_py_dict(py, &json_val)
     }
 
+    fn corrupt_trie_for_tests(
+        &self,
+        py: Python<'_>,
+        batch: &Bound<'_, PyAny>,
+        delta: u32,
+    ) -> PyResult<()> {
+        let rb = extract_record_batch(batch)?;
+        let inner = self.inner.clone();
+        catch_and_map(py, move || {
+            py.detach(move || inner.corrupt_trie_for_tests(&rb, delta))
+        })
+    }
+
     fn morton_sort_indices(
         &self,
         py: Python<'_>,
