@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod build;
 pub mod class_key;
 pub mod dictionary;
 pub mod entity;
@@ -20,6 +21,7 @@ pub mod value;
 pub use hashed_baseline::{HashedBaseline, PackedKey};
 pub use trie::{Node, Trie, Watermark};
 
+pub use build::{compute_level_order, replay_changes, BaselineReport, Stage2Builder};
 pub use class_key::{
     compute_class_id, compute_class_id_from_b64, encode_canonical_class_bytes,
     encode_value_canonical, load_audit_key, ClassKey, TAG_BOOL, TAG_DATE, TAG_DECIMAL, TAG_FLOAT,
