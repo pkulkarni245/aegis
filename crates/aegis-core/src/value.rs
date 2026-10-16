@@ -181,6 +181,24 @@ impl Value {
     }
 }
 
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Value::Null => write!(f, "<NULL>"),
+            Value::Bool(b) => write!(f, "{b}"),
+            Value::Int(i) => write!(f, "{i}"),
+            Value::Float(fl) => write!(f, "{fl}"),
+            Value::Decimal(val, scale) => {
+                let div = 10f64.powi(*scale as i32);
+                write!(f, "{}", *val as f64 / div)
+            }
+            Value::Date(d) => write!(f, "{d}"),
+            Value::Timestamp(ts) => write!(f, "{ts}"),
+            Value::Str(s) => write!(f, "{s}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
