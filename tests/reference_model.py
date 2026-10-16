@@ -303,9 +303,10 @@ class ReferenceModel:
 
     def commit(self, batch: list[dict[str, Any]], verdicts: list[tuple[str, str | None]]) -> None:
         """Step H & I: Write admitted / quarantined rows and advance watermark."""
+        is_shadow = self.policy.get("mode") == "SHADOW"
         spooled_rows: list[dict[str, Any]] = []
         for row, (act, _) in zip(batch, verdicts):
-            if act == "ADMIT":
+            if is_shadow or act == "ADMIT":
                 st_row = self.row_to_storage(row)
                 self.storage_rows.append(st_row)
                 ck = self.class_key(row)

@@ -23,8 +23,8 @@ def quasi_identifier_strategy(draw: st.DrawFn, name: str) -> dict[str, Any]:
 
     if qi_type == "string":
         norm_case = draw(st.sampled_from(["fold", "preserve"]))
-        norm_trim = draw(st.booleans())
-        qi["normalize"] = {"case": norm_case, "trim": norm_trim}
+        norm_collapse = draw(st.booleans())
+        qi["normalize"] = {"case": norm_case, "collapse_whitespace": norm_collapse}
         if draw(st.booleans()):
             prefix_len = draw(st.integers(min_value=1, max_value=5))
             qi["generalize"] = {"prefix": prefix_len}
@@ -44,6 +44,7 @@ def policy_dict_strategy(
     min_d: int = 1,
     max_d: int = 4,
     subject_model: str | None = None,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     """Generate a valid Aegis policy dictionary."""
     num_qis = draw(st.integers(min_value=min_d, max_value=max_d))
@@ -52,6 +53,7 @@ def policy_dict_strategy(
 
     k = draw(st.integers(min_value=2, max_value=7))
     model = subject_model or draw(st.sampled_from(SUBJECT_MODELS))
+    op_mode = mode or draw(st.sampled_from(MODES))
 
     anchors = draw(st.lists(st.sampled_from(qi_names), unique=True)) if qi_names else []
 
@@ -63,7 +65,7 @@ def policy_dict_strategy(
             "name": draw(st.sampled_from(["patients", "transactions", "encounters"])),
         },
         "integration_mode": "SDK",
-        "mode": "SHADOW",
+        "mode": op_mode,
         "enforcement": {
             "approved_by": "compliance@example.com",
             "approved_at": "2026-10-16T10:00:00Z",

@@ -3,7 +3,66 @@
 from __future__ import annotations
 
 from aegis.entity import hash_entity_token
+from aegis.exceptions import (
+    AegisError,
+    BatchRejectedError,
+    CapabilityNotSupportedError,
+    CommitConflictError,
+    CommitFailedError,
+    ConfigurationError,
+    EnforcementPointError,
+    EnforcementPointWarning,
+    EngineFaultError,
+    IndexInconsistencyError,
+    MemoryPressureAlert,
+    PolicyValidationError,
+    SchemaMismatchError,
+    ScrubVerificationError,
+    SnapshotCorruptError,
+    SnapshotError,
+    SnapshotFormatError,
+    SnapshotPolicyMismatchError,
+    SpoolError,
+    SpoolFullError,
+    UnclassifiedColumnError,
+    UnregisteredQuasiIdentifierAlert,
+)
+from aegis.gate import AegisGate
 from aegis.identifiers import verify_identifiers
+from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
+from aegis.policy import Policy
 
 __version__ = "0.1.0"
-__all__ = ["__version__", "hash_entity_token", "verify_identifiers"]
+__all__ = [
+    "__version__",
+    "hash_entity_token",
+    "verify_identifiers",
+    "AegisGate",
+    "Policy",
+    "AdmissionResult",
+    "BatchVerdict",
+    "RowVerdict",
+    "ReasonCode",
+    "AegisError",
+    "PolicyValidationError",
+    "SchemaMismatchError",
+    "UnregisteredQuasiIdentifierAlert",
+    "MemoryPressureAlert",
+    "UnclassifiedColumnError",
+    "ScrubVerificationError",
+    "BatchRejectedError",
+    "IndexInconsistencyError",
+    "SnapshotError",
+    "SnapshotFormatError",
+    "SnapshotCorruptError",
+    "SnapshotPolicyMismatchError",
+    "SpoolError",
+    "SpoolFullError",
+    "ConfigurationError",
+    "EngineFaultError",
+    "CommitConflictError",
+    "CommitFailedError",
+    "CapabilityNotSupportedError",
+    "EnforcementPointError",
+    "EnforcementPointWarning",
+]

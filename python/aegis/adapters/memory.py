@@ -63,6 +63,21 @@ class MemoryAdapter(StorageAdapter):
         self._batches: dict[str, tuple[str, int, int, set[str]]] = {}
         self._changes: list[ChangeSet] = []
         self._bounds_history: list[tuple[str, pa.RecordBatch]] = []
+        self._commit_metadata: dict[str, Mapping[str, str]] = {}
+
+    @property
+    def current_table(self) -> Optional[pa.Table]:
+        """Current protected table."""
+        return self._table
+
+    @property
+    def quarantined_table(self) -> Optional[pa.Table]:
+        """Current quarantine table."""
+        return self._quarantine_table
+
+    def get_commit_metadata(self, batch_id: str) -> Mapping[str, str]:
+        """Return engine-native commit metadata for batch_id per AEG-ENF-002."""
+        return self._commit_metadata.get(batch_id, {})
 
     def connect(self) -> None:
         self._connected = True
@@ -225,14 +240,19 @@ class MemoryAdapter(StorageAdapter):
             adm_batch = admitted
             if "_aegis_batch_id" not in adm_batch.schema.names:
                 batch_id_arr = pa.array([batch_id] * adm_batch.num_rows, type=pa.string())
-                adm_batch = adm_batch.append_column("_aegis_batch_id", batch_id_arr)
+                adm_batch = adm_batch.append_column(
+                    pa.field("_aegis_batch_id", pa.string(), nullable=False),
+                    batch_id_arr,
+                )
 
             if self._table is None or self._table.num_rows == 0:
                 self._table = pa.Table.from_batches([adm_batch])
                 self._schema = self._table.schema
             else:
                 new_batch_tbl = pa.Table.from_batches([adm_batch])
-                self._table = pa.concat_tables([self._table, new_batch_tbl])
+                self._table = pa.concat_tables(
+                    [self._table, new_batch_tbl], promote_options="default"
+                )
 
             self._bounds_history.append((batch_id, adm_batch))
         else:
@@ -248,7 +268,9 @@ class MemoryAdapter(StorageAdapter):
                 self._quarantine_table = pa.Table.from_batches([q_batch])
             else:
                 new_q_tbl = pa.Table.from_batches([q_batch])
-                self._quarantine_table = pa.concat_tables([self._quarantine_table, new_q_tbl])
+                self._quarantine_table = pa.concat_tables(
+                    [self._quarantine_table, new_q_tbl], promote_options="default"
+                )
 
         # 5. Process released_row_ids
         released_rows = 0
@@ -265,6 +287,7 @@ class MemoryAdapter(StorageAdapter):
         self._changes.append(change)
 
         self._batches[batch_id] = (new_wm, admitted_rows, quarantined_rows, applied_set)
+        self._commit_metadata[batch_id] = dict(metadata)
 
         return CommitResult(
             new_watermark=new_wm,

@@ -1,0 +1,23 @@
+[
+  {"age": 20, "hours_per_week": 40, "zip": "02100", "id": "s_0_0"},
+  {"age": 20, "hours_per_week": 40, "zip": "02100", "id": "s_0_1"},
+  {"age": 20, "hours_per_week": 40, "zip": "02100", "id": "s_0_2"},
+  {"age": 20, "hours_per_week": 40, "zip": "02100", "id": "s_0_3"},
+  {"age": 20, "hours_per_week": 40, "zip": "02100", "id": "s_0_4"},
+  {"age": 21, "hours_per_week": 40, "zip": "02101", "id": "s_1_0"},
+  {"age": 21, "hours_per_week": 40, "zip": "02101", "id": "s_1_1"},
+  {"age": 21, "hours_per_week": 40, "zip": "02101", "id": "s_1_2"},
+  {"age": 21, "hours_per_week": 40, "zip": "02101", "id": "s_1_3"},
+  {"age": 21, "hours_per_week": 40, "zip": "02101", "id": "s_1_4"},
+  {"age": 22, "hours_per_week": 40, "zip": "02102", "id": "s_2_0"},
+  {"age": 22, "hours_per_week": 40, "zip": "02102", "id": "s_2_1"},
+  {"age": 22, "hours_per_week": 40, "zip": "02102", "id": "s_2_2"},
+  {"age": 22, "hours_per_week": 40, "zip": "02102", "id": "s_2_3"},
+  {"age": 22, "hours_per_week": 40, "zip": "02102", "id": "s_2_4"},
+  {"age": 23, "hours_per_week": 40, "zip": "02103", "id": "s_3_0"},
+  {"age": 23, "hours_per_week": 40, "zip": "02103", "id": "s_3_1"},
+  {"age": 23, "hours_per_week": 40, "zip": "02103", "id": "s_3_2"},
+  {"age": 23, "hours_per_week": 40, "zip": "02103", "id": "s_3_3"},
+  {"age": 23, "hours_per_week": 40, "zip": "02103", "id": "s_3_4"},
+  {"age": 88, "hours_per_week": 99, "zip": "02138", "id": "margaret"}
+]
