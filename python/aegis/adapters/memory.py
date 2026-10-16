@@ -1,0 +1,412 @@
+"""MemoryAdapter: In-memory pure Arrow storage adapter per Section 10.2 (AEG-ADP-010)."""
+
+from __future__ import annotations
+
+import json
+import random
+from datetime import datetime, timezone
+from typing import Iterator, Mapping, Optional, Sequence
+
+import pyarrow as pa
+import pyarrow.compute as pc
+
+from aegis.adapters.base import (
+    Capabilities,
+    ChangeSet,
+    CommitResult,
+    EnforcementReport,
+    QuarantineFilter,
+    Stage1Bounds,
+    StorageAdapter,
+)
+from aegis.exceptions import CapabilityNotSupportedError, CommitConflictError
+
+AUDIT_COLUMNS = {
+    "_aegis_row_id",
+    "_aegis_batch_id",
+    "_aegis_policy_hash",
+    "_aegis_reason",
+    "_aegis_quarantined_at",
+    "_aegis_class_id",
+    "_aegis_state",
+    "_aegis_released_at",
+    "_aegis_release_batch_id",
+}
+
+
+class MemoryAdapter(StorageAdapter):
+    """Holds protected table, quarantine table, and batch registry in memory."""
+
+    def __init__(
+        self,
+        schema: Optional[pa.Schema] = None,
+        *,
+        initial_table: Optional[pa.Table] = None,
+        quarantine_mode: str = "AUGMENTED",
+    ) -> None:
+        self._quarantine_mode = quarantine_mode.upper()
+        self._connected = True
+        self._version = 0
+
+        if initial_table is not None:
+            self._schema = initial_table.schema
+            self._table = initial_table
+        elif schema is not None:
+            self._schema = schema
+            self._table = pa.Table.from_batches([], schema=schema)
+        else:
+            self._schema = None
+            self._table = None
+
+        self._quarantine_table: Optional[pa.Table] = None
+        # batch_id -> (watermark, admitted_rows, quarantined_rows, set_of_released_row_ids)
+        self._batches: dict[str, tuple[str, int, int, set[str]]] = {}
+        self._changes: list[ChangeSet] = []
+        self._bounds_history: list[tuple[str, pa.RecordBatch]] = []
+
+    def connect(self) -> None:
+        self._connected = True
+
+    def close(self) -> None:
+        self._connected = False
+
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            atomic_multi_table=True,
+            change_feed=True,
+            stage1_bounds=True,
+            deletes=True,
+            permission_check=False,
+            row_counts=True,
+            batch_id_column=True,
+        )
+
+    def describe_schema(self) -> pa.Schema:
+        if self._schema is not None:
+            return self._schema
+        if self._table is not None:
+            return self._table.schema
+        return pa.schema([])
+
+    def current_watermark(self) -> str:
+        return str(self._version)
+
+    def sample(self, rows: int, seed: int) -> pa.Table:
+        if self._table is None or self._table.num_rows == 0:
+            empty_schema = self.describe_schema()
+            return pa.Table.from_batches([], schema=empty_schema)
+        if self._table.num_rows <= rows:
+            return self._table
+
+        rng = random.Random(seed)
+        indices = rng.sample(range(self._table.num_rows), rows)
+        return self._table.take(indices)
+
+    def open_snapshot(self, columns: Sequence[str]) -> tuple[str, pa.RecordBatchReader]:
+        wm = self.current_watermark()
+        if self._table is None or self._table.num_rows == 0:
+            schema = self.describe_schema()
+            cols = [c for c in columns if c in schema.names]
+            sub_schema = pa.schema([schema.field(c) for c in cols])
+            reader = pa.RecordBatchReader.from_batches(sub_schema, [])
+            return wm, reader
+
+        cols = [c for c in columns if c in self._table.column_names]
+        sub_table = self._table.select(cols)
+        reader = pa.RecordBatchReader.from_batches(sub_table.schema, sub_table.to_batches())
+        return wm, reader
+
+    def _convert_to_json_blob(self, quarantined_batch: pa.RecordBatch) -> pa.RecordBatch:
+        """Convert AUGMENTED layout batch to JSON_BLOB layout (LLR-DDB-008, AEG-QUA-002)."""
+        audit_fields = [f for f in quarantined_batch.schema if f.name in AUDIT_COLUMNS]
+        non_audit_cols = [c for c in quarantined_batch.schema.names if c not in AUDIT_COLUMNS]
+
+        payload_strings = []
+        for r in range(quarantined_batch.num_rows):
+            row_dict = {}
+            for col_name in non_audit_cols:
+                val = quarantined_batch.column(col_name)[r].as_py()
+                row_dict[col_name] = val
+            payload_strings.append(json.dumps(row_dict))
+
+        fields = list(audit_fields)
+        fields.append(pa.field("payload_json", pa.string(), nullable=False))
+
+        arrays = [quarantined_batch.column(f.name) for f in audit_fields]
+        arrays.append(pa.array(payload_strings, type=pa.string()))
+
+        return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
+
+    def _apply_release_marking(self, released_row_ids: Sequence[str], batch_id: str) -> int:
+        if self._quarantine_table is None or self._quarantine_table.num_rows == 0:
+            return 0
+        if not released_row_ids:
+            return 0
+
+        rel_set = set(released_row_ids)
+        row_id_arr = self._quarantine_table["_aegis_row_id"].to_pylist()
+        state_arr = self._quarantine_table["_aegis_state"].to_pylist()
+        rel_batch_arr = self._quarantine_table["_aegis_release_batch_id"].to_pylist()
+
+        now_dt = datetime.now(timezone.utc)
+        updated_count = 0
+        new_states = []
+        new_rel_batches = []
+        new_rel_times = []
+
+        existing_rel_times = self._quarantine_table["_aegis_released_at"].to_pylist()
+
+        for idx, rid in enumerate(row_id_arr):
+            if rid in rel_set and state_arr[idx] != "RELEASED":
+                new_states.append("RELEASED")
+                new_rel_batches.append(batch_id)
+                new_rel_times.append(now_dt)
+                updated_count += 1
+            else:
+                new_states.append(state_arr[idx])
+                new_rel_batches.append(rel_batch_arr[idx])
+                new_rel_times.append(existing_rel_times[idx])
+
+        # Replace columns in quarantine table
+        new_cols = []
+        for name in self._quarantine_table.column_names:
+            if name == "_aegis_state":
+                new_cols.append(pa.array(new_states, type=pa.string()))
+            elif name == "_aegis_release_batch_id":
+                new_cols.append(pa.array(new_rel_batches, type=pa.string()))
+            elif name == "_aegis_released_at":
+                new_cols.append(pa.array(new_rel_times, type=pa.timestamp("us", tz="UTC")))
+            else:
+                new_cols.append(self._quarantine_table[name])
+
+        self._quarantine_table = pa.Table.from_arrays(
+            new_cols, schema=self._quarantine_table.schema
+        )
+        return updated_count
+
+    def commit(
+        self,
+        admitted: Optional[pa.RecordBatch],
+        quarantined: Optional[pa.RecordBatch],
+        batch_id: str,
+        expected_watermark: str,
+        metadata: Mapping[str, str],
+        released_row_ids: Optional[Sequence[str]] = None,
+    ) -> CommitResult:
+        # 1. Idempotency check per LLR-ADP-001
+        if batch_id in self._batches:
+            stored_wm, adm_cnt, q_cnt, applied_releases = self._batches[batch_id]
+            rel_cnt = 0
+            if released_row_ids:
+                new_releases = [r for r in released_row_ids if r not in applied_releases]
+                if new_releases:
+                    rel_cnt = self._apply_release_marking(new_releases, batch_id)
+                    applied_releases.update(new_releases)
+            return CommitResult(
+                new_watermark=stored_wm,
+                admitted_rows=0,
+                quarantined_rows=0,
+                released_rows=rel_cnt,
+                already_committed=True,
+            )
+
+        # 2. Conflict check per LLR-ADP-002
+        current_wm = self.current_watermark()
+        if expected_watermark != current_wm:
+            raise CommitConflictError(
+                f"Watermark mismatch: expected '{expected_watermark}', current '{current_wm}'"
+            )
+
+        admitted_rows = admitted.num_rows if admitted is not None else 0
+        quarantined_rows = quarantined.num_rows if quarantined is not None else 0
+
+        # 3. Process admitted rows
+        if admitted is not None and admitted.num_rows > 0:
+            adm_batch = admitted
+            if "_aegis_batch_id" not in adm_batch.schema.names:
+                batch_id_arr = pa.array([batch_id] * adm_batch.num_rows, type=pa.string())
+                adm_batch = adm_batch.append_column("_aegis_batch_id", batch_id_arr)
+
+            if self._table is None or self._table.num_rows == 0:
+                self._table = pa.Table.from_batches([adm_batch])
+                self._schema = self._table.schema
+            else:
+                new_batch_tbl = pa.Table.from_batches([adm_batch])
+                self._table = pa.concat_tables([self._table, new_batch_tbl])
+
+            self._bounds_history.append((batch_id, adm_batch))
+        else:
+            adm_batch = None
+
+        # 4. Process quarantined rows
+        if quarantined is not None and quarantined.num_rows > 0:
+            q_batch = quarantined
+            if self._quarantine_mode == "JSON_BLOB":
+                q_batch = self._convert_to_json_blob(q_batch)
+
+            if self._quarantine_table is None or self._quarantine_table.num_rows == 0:
+                self._quarantine_table = pa.Table.from_batches([q_batch])
+            else:
+                new_q_tbl = pa.Table.from_batches([q_batch])
+                self._quarantine_table = pa.concat_tables([self._quarantine_table, new_q_tbl])
+
+        # 5. Process released_row_ids
+        released_rows = 0
+        applied_set: set[str] = set()
+        if released_row_ids:
+            released_rows = self._apply_release_marking(released_row_ids, batch_id)
+            applied_set.update(released_row_ids)
+
+        # 6. Increment version and record change set
+        self._version += 1
+        new_wm = self.current_watermark()
+
+        change = ChangeSet(watermark=new_wm, inserted=adm_batch, deleted=None, foreign=False)
+        self._changes.append(change)
+
+        self._batches[batch_id] = (new_wm, admitted_rows, quarantined_rows, applied_set)
+
+        return CommitResult(
+            new_watermark=new_wm,
+            admitted_rows=admitted_rows,
+            quarantined_rows=quarantined_rows,
+            released_rows=released_rows,
+            already_committed=False,
+        )
+
+    def read_quarantined(self, flt: QuarantineFilter) -> pa.Table:
+        if self._quarantine_table is None or self._quarantine_table.num_rows == 0:
+            if self._quarantine_table is not None:
+                return self._quarantine_table
+            return pa.Table.from_batches([])
+
+        tbl = self._quarantine_table
+        mask = pc.equal(tbl["_aegis_policy_hash"], flt.policy_hash)
+        if flt.state is not None:
+            mask = pc.and_(mask, pc.equal(tbl["_aegis_state"], flt.state))
+        if flt.reason is not None:
+            mask = pc.and_(mask, pc.equal(tbl["_aegis_reason"], flt.reason))
+        if flt.class_ids is not None:
+            class_id_set = pa.array(list(flt.class_ids), type=pa.string())
+            mask = pc.and_(mask, pc.is_in(tbl["_aegis_class_id"], value_set=class_id_set))
+
+        filtered = tbl.filter(mask)
+        if flt.limit is not None:
+            filtered = filtered.slice(0, flt.limit)
+        return filtered
+
+    def stream_changes(self, since: str, columns: Sequence[str]) -> Iterator[ChangeSet]:
+        since_ver = int(since) if since.isdigit() else -1
+        for change in self._changes:
+            change_ver = int(change.watermark) if change.watermark.isdigit() else 0
+            if change_ver > since_ver:
+                ins = change.inserted
+                if ins is not None and columns:
+                    cols = [c for c in columns if c in ins.schema.names]
+                    if cols:
+                        ins = ins.select(cols)
+                    else:
+                        ins = None
+
+                delt = change.deleted
+                if delt is not None and columns:
+                    cols = [c for c in columns if c in delt.schema.names]
+                    if cols:
+                        delt = delt.select(cols)
+                    else:
+                        delt = None
+
+                yield ChangeSet(
+                    watermark=change.watermark,
+                    inserted=ins,
+                    deleted=delt,
+                    foreign=change.foreign,
+                )
+
+    def stage1_bounds(self, columns: Sequence[str]) -> Stage1Bounds:
+        unit_ids = []
+        col_names = []
+        min_f64s = []
+        max_f64s = []
+        min_i64s = []
+        max_i64s = []
+
+        for unit_id, batch in self._bounds_history:
+            for col in columns:
+                if col not in batch.schema.names:
+                    continue
+                arr = batch.column(col)
+                if pa.types.is_integer(arr.type) or pa.types.is_date(arr.type):
+                    mn = pc.min(arr).as_py()
+                    mx = pc.max(arr).as_py()
+                    min_i = int(mn) if mn is not None else 0
+                    max_i = int(mx) if mx is not None else 0
+                    unit_ids.append(unit_id)
+                    col_names.append(col)
+                    min_f64s.append(0.0)
+                    max_f64s.append(0.0)
+                    min_i64s.append(min_i)
+                    max_i64s.append(max_i)
+                elif pa.types.is_floating(arr.type) or pa.types.is_decimal(arr.type):
+                    mn = pc.min(arr).as_py()
+                    mx = pc.max(arr).as_py()
+                    min_f = float(mn) if mn is not None else 0.0
+                    max_f = float(mx) if mx is not None else 0.0
+                    unit_ids.append(unit_id)
+                    col_names.append(col)
+                    min_f64s.append(min_f)
+                    max_f64s.append(max_f)
+                    min_i64s.append(0)
+                    max_i64s.append(0)
+
+        schema = pa.schema(
+            [
+                ("unit_id", pa.string()),
+                ("column", pa.string()),
+                ("min_f64", pa.float64()),
+                ("max_f64", pa.float64()),
+                ("min_i64", pa.int64()),
+                ("max_i64", pa.int64()),
+            ]
+        )
+        tbl = pa.Table.from_arrays(
+            [
+                pa.array(unit_ids, type=pa.string()),
+                pa.array(col_names, type=pa.string()),
+                pa.array(min_f64s, type=pa.float64()),
+                pa.array(max_f64s, type=pa.float64()),
+                pa.array(min_i64s, type=pa.int64()),
+                pa.array(max_i64s, type=pa.int64()),
+            ],
+            schema=schema,
+        )
+        return Stage1Bounds(watermark=self.current_watermark(), table=tbl, coverage_ok=True)
+
+    def delete(self, rows: pa.Table, batch_id: str) -> CommitResult:
+        if self._table is None or self._table.num_rows == 0:
+            return CommitResult(
+                new_watermark=self.current_watermark(),
+                admitted_rows=0,
+                quarantined_rows=0,
+                released_rows=0,
+                already_committed=False,
+            )
+
+        self._version += 1
+        new_wm = self.current_watermark()
+        batches = rows.to_batches()
+        del_batch = batches[0] if batches else None
+        change = ChangeSet(watermark=new_wm, inserted=None, deleted=del_batch, foreign=False)
+        self._changes.append(change)
+
+        return CommitResult(
+            new_watermark=new_wm,
+            admitted_rows=0,
+            quarantined_rows=0,
+            released_rows=0,
+            already_committed=False,
+        )
+
+    def check_enforcement(self) -> EnforcementReport:
+        # permission_check is False on MemoryAdapter per Section 10.2
+        raise CapabilityNotSupportedError("permission_check capability is not supported")
