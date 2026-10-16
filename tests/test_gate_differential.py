@@ -238,13 +238,19 @@ def test_gate_differential_fast() -> None:
 
 @pytest.mark.slow
 def test_gate_differential_10k() -> None:
-    """10,000 cases differential harness run (Section 17.2, DoD for T15)."""
-    # 1,000 examples with 10 steps each = 10,000 case steps
+    """Differential harness run supporting 10k cases or 1,000,000 cases in nightly CI (T15, T23)."""
+    cases = os.environ.get("AEGIS_DIFFERENTIAL_CASES")
+    step_count = 10
+    if cases:
+        max_examples = max(1, int(cases) // step_count)
+    else:
+        max_examples = int(os.environ.get("AEGIS_DIFFERENTIAL_EXAMPLES", "1000"))
+
     run_state_machine_as_test(
         GateDifferentialStateMachine,
         settings=settings(
-            max_examples=int(os.environ.get("AEGIS_DIFFERENTIAL_EXAMPLES", "1000")),
-            stateful_step_count=10,
+            max_examples=max_examples,
+            stateful_step_count=step_count,
             deadline=None,
         ),
     )

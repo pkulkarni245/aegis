@@ -13,6 +13,7 @@ from aegis.adapters.base import (
 )
 from aegis.adapters.duckdb import DuckDBAdapter
 from aegis.adapters.memory import MemoryAdapter
+from aegis.adapters.two_phase import TwoPhaseAdapter
 
 __all__ = [
     "Capabilities",
@@ -24,4 +25,5 @@ __all__ = [
     "QuarantineFilter",
     "Stage1Bounds",
     "StorageAdapter",
+    "TwoPhaseAdapter",
 ]
