@@ -1,4 +1,4 @@
-"""Conformance and unit tests for MemoryAdapter (AEG-ADP-010, Section 10.2)."""
+"""Conformance and unit tests for MemoryAdapter (AEG-ADP-001, AEG-ADP-002, AEG-ADP-010)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from tests.adapters.conformance import AdapterConformanceSuite
 
 
 class TestMemoryAdapterConformance(AdapterConformanceSuite):
-    """MemoryAdapter instantiation of the shared adapter conformance suite."""
+    """MemoryAdapter conformance suite (AEG-ADP-001, AEG-ADP-002, AEG-ADP-010)."""
 
     def create_adapter(
         self,

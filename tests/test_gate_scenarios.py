@@ -1,6 +1,7 @@
 """Named scenario tests for AegisGate orchestration.
 
-Covers AEG-MODE-001, AEG-CON-001..005, AEG-API-001..003, AEG-FLT-001, AEG-ENF-002, AEG-ADV-001.
+Covers AEG-GATE-001, AEG-GATE-002, AEG-GATE-003, AEG-GATE-004,
+AEG-MODE-001, AEG-CON-001..005, AEG-API-001..003, AEG-FLT-001, AEG-ENF-002, AEG-ADV-001.
 """
 
 from __future__ import annotations

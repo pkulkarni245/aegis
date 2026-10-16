@@ -533,6 +533,50 @@ impl Stage1Index {
         Self::from_unit_bounds(policy, units, watermark, coverage_ok)
     }
 
+    /// Evaluates Stage 1 for a class candidate values against all cliques without mutating stats.
+    pub fn check_void(&self, values: &HashMap<String, Value>) -> bool {
+        if !self.coverage_ok || self.cliques.is_empty() {
+            return false;
+        }
+
+        for clique_index in &self.cliques {
+            let mut has_null = false;
+            let mut pt_keys = Vec::with_capacity(clique_index.columns.len());
+            for col in &clique_index.columns {
+                match values.get(col) {
+                    Some(val) => {
+                        if val.is_null() {
+                            has_null = true;
+                            break;
+                        }
+                        match val.ordering_key() {
+                            Some(k) => pt_keys.push(k),
+                            None => {
+                                has_null = true;
+                                break;
+                            }
+                        }
+                    }
+                    None => {
+                        has_null = true;
+                        break;
+                    }
+                }
+            }
+
+            if has_null {
+                continue;
+            }
+
+            let (is_void, _scanned) = clique_index.evaluate_point(&pt_keys);
+            if is_void {
+                return true;
+            }
+        }
+
+        false
+    }
+
     /// Evaluates Stage 1 for a class candidate values against all cliques (LLR-S1-033..034).
     /// `values` is a map or slice from column name to evaluated `Value`.
     /// Returns `true` if Stage 1 proves `c_hist = 0` (void), `false` otherwise.

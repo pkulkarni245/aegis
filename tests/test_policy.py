@@ -1,4 +1,9 @@
-"""Tests for policy loading, validation, hash computation, and schema signature stability."""
+"""Tests for policy loading, validation, hash computation, and schema signature stability.
+
+Covers AEG-POL-001, AEG-POL-002, AEG-POL-003, AEG-POL-004, AEG-POL-005,
+AEG-POL-006, AEG-POL-007, AEG-POL-008, AEG-POL-009, AEG-POL-010,
+AEG-PII-001, AEG-PII-002, AEG-PII-003, AEG-SCH-003, AEG-MODE-004.
+"""
 
 from __future__ import annotations
 
@@ -18,7 +23,7 @@ INVALID_DIR = FIXTURES_DIR / "invalid"
 
 
 def test_valid_fixtures_pass() -> None:
-    """Verify all valid policy fixtures load successfully with consistent hashes."""
+    """Verify valid policy fixtures (AEG-POL-001..010, AEG-MODE-004)."""
     valid_files = list(VALID_DIR.glob("*.yaml")) + list(VALID_DIR.glob("*.json"))
     assert len(valid_files) >= 5, f"Expected at least 5 valid fixtures, got {len(valid_files)}"
 

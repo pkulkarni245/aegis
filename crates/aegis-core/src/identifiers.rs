@@ -101,6 +101,9 @@ pub fn is_card(s: &str) -> bool {
 /// Checks whether a string matches an email address.
 /// Per LLR-PII-003: matches `^[^@\s]+@[^@\s]+\.[^@\s]+$`.
 pub fn is_email(s: &str) -> bool {
+    if !s.as_bytes().contains(&b'@') {
+        return false;
+    }
     static EMAIL_RE: OnceLock<Regex> = OnceLock::new();
     let re = EMAIL_RE
         .get_or_init(|| Regex::new(r"^[^@\s]+@[^@\s]+\.[^@\s]+$").expect("valid email regex"));

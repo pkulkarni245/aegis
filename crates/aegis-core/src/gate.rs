@@ -928,8 +928,7 @@ impl<'a> GateEvaluator<'a> {
                 }
 
                 // Check void on Stage 1
-                let mut s1_clone = s1.clone();
-                if s1_clone.proves_void(&col_val_map) {
+                if s1.check_void(&col_val_map) {
                     stats.stage1_void += 1;
 
                     // Consistency cross-check per AEG-SPA-007 (c)

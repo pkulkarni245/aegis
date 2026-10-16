@@ -192,7 +192,8 @@ def test_scenario_s4_concurrent_siblings(tmp_path: Path, adapter_type: str, q_mo
                 res = cur.execute(count_query).fetchone()
                 cnt = res[0] if res is not None else 0
 
-            if cnt == 5:
+            open_q = int(gate.engine.metrics().get("aegis_quarantine_open_rows", 1))
+            if cnt == 5 and open_q == 0:
                 released = True
                 break
             time.sleep(0.05)

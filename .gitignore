@@ -21,5 +21,6 @@ state/
 spool/
 
 # Benchmark outputs
-benchmarks/reports/
+benchmarks/reports/*
+!benchmarks/reports/benchmark_latest.json
 benchmarks/data/

@@ -189,7 +189,8 @@ def run_streaming_example() -> int:
                 res = cur.execute(
                     f"SELECT count(*) FROM {adapter.schema}.{adapter.table}"
                 ).fetchone()
-                if res and res[0] == 6:
+                open_q = int(gate.engine.metrics().get("aegis_quarantine_open_rows", 1))
+                if res and res[0] == 6 and open_q == 0:
                     released = True
                     break
                 time.sleep(0.05)

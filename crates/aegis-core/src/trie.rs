@@ -120,6 +120,7 @@ impl Node {
 pub struct Trie {
     level_order: Vec<usize>, // level -> policy QI index, ascending distinct count at build
     nodes: Vec<Node>,        // arena; NodeId = u32 index
+    node_heap_bytes: usize,  // running sum of node.memory_bytes() across nodes
     leaf_counts: Vec<u32>,   // LeafId = u32 index; count per class (rows or distinct entities)
     root: u32,
     classes: u64, // leaves with count > 0
@@ -137,6 +138,7 @@ impl Trie {
         Self {
             level_order,
             nodes,
+            node_heap_bytes: 0,
             leaf_counts: Vec::new(),
             root: 0,
             classes: 0,
@@ -311,7 +313,8 @@ impl Trie {
 
         // 3. Traverse and create missing nodes and leaf
         let mut curr_node = self.root as usize;
-        for (lvl, &qi_idx) in self.level_order.iter().enumerate() {
+        for lvl in 0..d {
+            let qi_idx = self.level_order[lvl];
             let code = key[qi_idx];
 
             if lvl == d - 1 {
@@ -321,7 +324,7 @@ impl Trie {
                 if delta > 0 {
                     self.classes += 1;
                 }
-                self.nodes[curr_node].insert_child(code, leaf_id);
+                self.insert_node_child(curr_node, code, leaf_id);
                 return Ok(delta);
             } else {
                 let child = self.nodes[curr_node].get_child(code);
@@ -332,7 +335,7 @@ impl Trie {
                     None => {
                         let next_node_id = self.nodes.len() as u32;
                         self.nodes.push(Node::new());
-                        self.nodes[curr_node].insert_child(code, next_node_id);
+                        self.insert_node_child(curr_node, code, next_node_id);
                         curr_node = next_node_id as usize;
                     }
                 }
@@ -340,6 +343,14 @@ impl Trie {
         }
 
         unreachable!("Trie depth loop must terminate at leaf")
+    }
+
+    #[inline]
+    fn insert_node_child(&mut self, node_idx: usize, key: u32, child: u32) {
+        let before = self.nodes[node_idx].memory_bytes();
+        self.nodes[node_idx].insert_child(key, child);
+        let after = self.nodes[node_idx].memory_bytes();
+        self.node_heap_bytes = self.node_heap_bytes - before + after;
     }
 
     /// Apply batch of class increments atomically with an updated watermark (AEG-IDX-001).
@@ -437,13 +448,14 @@ impl Trie {
         // 3. Traverse and create missing nodes and leaf
         let mut curr_node = self.root as usize;
         let mut created_leaf = None;
-        for (lvl, &qi_idx) in self.level_order.iter().enumerate() {
+        for lvl in 0..d {
+            let qi_idx = self.level_order[lvl];
             let code = key[qi_idx];
 
             if lvl == d - 1 {
                 let leaf_id = self.leaf_counts.len() as u32;
                 self.leaf_counts.push(0);
-                self.nodes[curr_node].insert_child(code, leaf_id);
+                self.insert_node_child(curr_node, code, leaf_id);
                 created_leaf = Some(leaf_id);
                 break;
             } else {
@@ -455,7 +467,7 @@ impl Trie {
                     None => {
                         let next_node_id = self.nodes.len() as u32;
                         self.nodes.push(Node::new());
-                        self.nodes[curr_node].insert_child(code, next_node_id);
+                        self.insert_node_child(curr_node, code, next_node_id);
                         curr_node = next_node_id as usize;
                     }
                 }
@@ -625,15 +637,13 @@ impl Trie {
     }
 
     /// Exact capacity-based memory accounting per LLR-TRIE-006 and AEG-IDX-006.
+    #[inline]
     pub fn memory_bytes(&self) -> usize {
         let mut bytes = std::mem::size_of::<Self>();
         bytes += self.level_order.capacity() * std::mem::size_of::<usize>();
         bytes += self.leaf_counts.capacity() * std::mem::size_of::<u32>();
         bytes += self.nodes.capacity() * std::mem::size_of::<Node>();
-
-        for node in &self.nodes {
-            bytes += node.memory_bytes();
-        }
+        bytes += self.node_heap_bytes;
 
         bytes += self.watermark.storage_version.capacity();
         if let Some(ld) = &self.last_decrement_version {
