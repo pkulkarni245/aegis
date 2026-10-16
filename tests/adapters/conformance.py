@@ -335,15 +335,12 @@ class AdapterConformanceSuite(ABC):
 
         bounds = adapter.stage1_bounds(["age", "score"])
         assert bounds.coverage_ok is True
-        assert set(bounds.table.column_names) == {
-            "unit_id",
-            "column",
-            "min_f64",
-            "max_f64",
-            "min_i64",
-            "max_i64",
-        }
-        assert bounds.table.num_rows >= 2
+        assert "unit_id" in bounds.table.column_names
+        assert "row_count" in bounds.table.column_names
+        for col in ["age", "score"]:
+            assert f"{col}__min" in bounds.table.column_names
+            assert f"{col}__max" in bounds.table.column_names
+        assert bounds.table.num_rows >= 1
 
     def test_capability_errors(self, test_schema: pa.Schema) -> None:
         adapter = self.create_adapter(test_schema)

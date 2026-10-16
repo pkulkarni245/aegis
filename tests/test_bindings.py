@@ -236,17 +236,15 @@ def test_morton_sort_indices(valid_policy_json: str) -> None:
 
 def test_stage1_bounds_and_status(valid_policy_json: str) -> None:
     engine = Engine(valid_policy_json, audit_key=None, spool_key=None, spool_key_id=None)
-    # Stage 1 bounds record batch: columns unit_id, column, min_f64, max_f64, min_i64, max_i64
+    # Stage 1 bounds record batch: columns unit_id, row_count, age__min, age__max
     bounds_batch = pa.RecordBatch.from_arrays(
         [
-            pa.array(["u0", "u0"]),
-            pa.array(["age", "age"]),
-            pa.array([0.0, 0.0]),
-            pa.array([0.0, 0.0]),
+            pa.array(["u0", "u1"]),
+            pa.array([100, 200]),
             pa.array([10, 50]),
             pa.array([49, 100]),
         ],
-        names=["unit_id", "column", "min_f64", "max_f64", "min_i64", "max_i64"],
+        names=["unit_id", "row_count", "age__min", "age__max"],
     )
     engine.set_stage1_bounds("wm-1", bounds_batch, coverage_ok=True)
     status = engine.stage1_status()

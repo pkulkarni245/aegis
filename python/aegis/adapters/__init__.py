@@ -11,12 +11,14 @@ from aegis.adapters.base import (
     Stage1Bounds,
     StorageAdapter,
 )
+from aegis.adapters.duckdb import DuckDBAdapter
 from aegis.adapters.memory import MemoryAdapter
 
 __all__ = [
     "Capabilities",
     "ChangeSet",
     "CommitResult",
+    "DuckDBAdapter",
     "EnforcementReport",
     "MemoryAdapter",
     "QuarantineFilter",

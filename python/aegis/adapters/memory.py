@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import random
 from datetime import datetime, timezone
-from typing import Iterator, Mapping, Optional, Sequence
+from typing import Any, Iterator, Mapping, Optional, Sequence
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -347,62 +347,46 @@ class MemoryAdapter(StorageAdapter):
                 )
 
     def stage1_bounds(self, columns: Sequence[str]) -> Stage1Bounds:
-        unit_ids = []
-        col_names = []
-        min_f64s = []
-        max_f64s = []
-        min_i64s = []
-        max_i64s = []
+        unit_ids: list[str] = []
+        row_counts: list[int] = []
+        col_mins: dict[str, list[Any]] = {col: [] for col in columns}
+        col_maxs: dict[str, list[Any]] = {col: [] for col in columns}
 
         for unit_id, batch in self._bounds_history:
+            unit_ids.append(unit_id)
+            row_counts.append(batch.num_rows)
             for col in columns:
-                if col not in batch.schema.names:
-                    continue
-                arr = batch.column(col)
-                if pa.types.is_integer(arr.type) or pa.types.is_date(arr.type):
+                if col in batch.schema.names:
+                    arr = batch.column(col)
                     mn = pc.min(arr).as_py()
                     mx = pc.max(arr).as_py()
-                    min_i = int(mn) if mn is not None else 0
-                    max_i = int(mx) if mx is not None else 0
-                    unit_ids.append(unit_id)
-                    col_names.append(col)
-                    min_f64s.append(0.0)
-                    max_f64s.append(0.0)
-                    min_i64s.append(min_i)
-                    max_i64s.append(max_i)
-                elif pa.types.is_floating(arr.type) or pa.types.is_decimal(arr.type):
-                    mn = pc.min(arr).as_py()
-                    mx = pc.max(arr).as_py()
-                    min_f = float(mn) if mn is not None else 0.0
-                    max_f = float(mx) if mx is not None else 0.0
-                    unit_ids.append(unit_id)
-                    col_names.append(col)
-                    min_f64s.append(min_f)
-                    max_f64s.append(max_f)
-                    min_i64s.append(0)
-                    max_i64s.append(0)
+                    col_mins[col].append(mn)
+                    col_maxs[col].append(mx)
+                else:
+                    col_mins[col].append(None)
+                    col_maxs[col].append(None)
 
-        schema = pa.schema(
-            [
-                ("unit_id", pa.string()),
-                ("column", pa.string()),
-                ("min_f64", pa.float64()),
-                ("max_f64", pa.float64()),
-                ("min_i64", pa.int64()),
-                ("max_i64", pa.int64()),
-            ]
-        )
-        tbl = pa.Table.from_arrays(
-            [
-                pa.array(unit_ids, type=pa.string()),
-                pa.array(col_names, type=pa.string()),
-                pa.array(min_f64s, type=pa.float64()),
-                pa.array(max_f64s, type=pa.float64()),
-                pa.array(min_i64s, type=pa.int64()),
-                pa.array(max_i64s, type=pa.int64()),
-            ],
-            schema=schema,
-        )
+        fields = [
+            pa.field("unit_id", pa.string()),
+            pa.field("row_count", pa.int64()),
+        ]
+        arrays: list[pa.Array] = [
+            pa.array(unit_ids, type=pa.string()),
+            pa.array(row_counts, type=pa.int64()),
+        ]
+
+        for col in columns:
+            col_type = (
+                self._schema.field(col).type
+                if (self._schema and col in self._schema.names)
+                else pa.float64()
+            )
+            fields.append(pa.field(f"{col}__min", col_type))
+            fields.append(pa.field(f"{col}__max", col_type))
+            arrays.append(pa.array(col_mins[col], type=col_type))
+            arrays.append(pa.array(col_maxs[col], type=col_type))
+
+        tbl = pa.Table.from_arrays(arrays, schema=pa.schema(fields))
         return Stage1Bounds(watermark=self.current_watermark(), table=tbl, coverage_ok=True)
 
     def delete(self, rows: pa.Table, batch_id: str) -> CommitResult:
