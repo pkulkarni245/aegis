@@ -26,7 +26,7 @@ Prerequisites: Rust 1.75+ and Python 3.11+.
 
 ```bash
 # Clone and enter repository
-git clone https://github.com/pavan/aegis.git
+git clone https://github.com/pkulkarni245/aegis.git
 cd aegis
 
 # Create virtual environment and install dependencies
@@ -156,4 +156,4 @@ pytest tests/
 
 ## License
 
-MIT (c) 2026 Pavan
+MIT (c) 2026 [Pavan Kulkarni](https://pavankulkarni.com/?utm_campaign=ghaegiscodelicense)

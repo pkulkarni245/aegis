@@ -100,6 +100,16 @@ class Policy:
     def stage1_enabled(self) -> bool:
         return bool(self._raw.get("stage1", {}).get("enabled", False))
 
+    @property
+    def provenance(self) -> dict[str, Any] | None:
+        val = self._raw.get("provenance")
+        return dict(val) if isinstance(val, dict) else None
+
+    @property
+    def burst(self) -> dict[str, Any] | None:
+        val = self._raw.get("burst")
+        return dict(val) if isinstance(val, dict) else None
+
     @classmethod
     def load(cls, path_or_str: str | Path | dict[str, Any]) -> Policy:
         """Load and validate policy from a file path, YAML/JSON string, or dictionary."""

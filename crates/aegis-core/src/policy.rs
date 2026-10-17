@@ -409,6 +409,29 @@ fn default_deletion_consistency() -> String {
     "STRICT".to_string()
 }
 
+/// Provenance diversity configuration per AEG-ADV-003.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvenanceConfig {
+    pub column: String,
+    pub min_distinct_sources: usize,
+}
+
+/// Burst detection configuration per AEG-ADV-004.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BurstConfig {
+    pub source_column: String,
+    pub window_seconds: f64,
+    pub max_z_score: f64,
+    #[serde(default = "default_burst_min_samples")]
+    pub min_samples: usize,
+}
+
+fn default_burst_min_samples() -> usize {
+    3
+}
+
 /// Top-level Aegis Policy specification.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -452,6 +475,10 @@ pub struct Policy {
     pub reconciler: Option<ReconcilerConfig>,
     #[serde(default)]
     pub monitor: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(default)]
+    pub provenance: Option<ProvenanceConfig>,
+    #[serde(default)]
+    pub burst: Option<BurstConfig>,
 }
 
 fn default_transaction_mode() -> String {
@@ -788,6 +815,43 @@ pub fn validate_policy_semantics(policy: &Policy) -> Result<(), CoreError> {
         if !qi_cols.contains(anchor) {
             errors.push(format!(
                 "anchors: '{anchor}' is not declared in quasi_identifiers"
+            ));
+        }
+    }
+
+    // 10. Provenance validation (AEG-ADV-003)
+    if let Some(prov) = &policy.provenance {
+        if prov.min_distinct_sources < 2 {
+            errors.push("provenance.min_distinct_sources: must be at least 2".to_string());
+        }
+        if !op_cols.contains(&prov.column)
+            && !id_cols.contains(&prov.column)
+            && !qi_cols.contains(&prov.column)
+            && !sens_cols.contains(&prov.column)
+        {
+            errors.push(format!(
+                "provenance.column: '{}' must be a declared column in the policy",
+                prov.column
+            ));
+        }
+    }
+
+    // 11. Burst detection validation (AEG-ADV-004)
+    if let Some(burst) = &policy.burst {
+        if burst.window_seconds <= 0.0 {
+            errors.push("burst.window_seconds: must be > 0".to_string());
+        }
+        if burst.max_z_score <= 0.0 {
+            errors.push("burst.max_z_score: must be > 0".to_string());
+        }
+        if !op_cols.contains(&burst.source_column)
+            && !id_cols.contains(&burst.source_column)
+            && !qi_cols.contains(&burst.source_column)
+            && !sens_cols.contains(&burst.source_column)
+        {
+            errors.push(format!(
+                "burst.source_column: '{}' must be a declared column in the policy",
+                burst.source_column
             ));
         }
     }

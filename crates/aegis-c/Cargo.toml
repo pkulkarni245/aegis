@@ -1,0 +1,15 @@
+[package]
+name = "aegis-c"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "aegis"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+aegis-core = { path = "../aegis-core" }
+arrow-array = "59"
+arrow-schema = "59"
+serde_json = "1.0"
+libc = "0.2"

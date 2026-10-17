@@ -2,5 +2,6 @@
 members = [
     "crates/aegis-core",
     "crates/aegis-py",
+    "crates/aegis-c",
 ]
 resolver = "2"

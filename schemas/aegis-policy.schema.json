@@ -387,6 +387,26 @@
         "watermark_column": { "type": "string" },
         "poll_seconds": { "type": "number", "exclusiveMinimum": 0 }
       }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["column", "min_distinct_sources"],
+      "properties": {
+        "column": { "type": "string", "minLength": 1 },
+        "min_distinct_sources": { "type": "integer", "minimum": 2 }
+      }
+    },
+    "burst": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_column", "window_seconds", "max_z_score"],
+      "properties": {
+        "source_column": { "type": "string", "minLength": 1 },
+        "window_seconds": { "type": "number", "exclusiveMinimum": 0 },
+        "max_z_score": { "type": "number", "exclusiveMinimum": 0 },
+        "min_samples": { "type": "integer", "minimum": 1 }
+      }
     }
   },
   "allOf": [

@@ -24,7 +24,7 @@ use crate::class_key::{compute_class_id, encode_canonical_class_bytes, ClassKey}
 use crate::dictionary::Dictionary;
 use crate::entity::hash_entity_token;
 use crate::error::CoreError;
-use crate::gate::{evaluate_batch, EvalOptions, EvaluationPlan, QuarantineDelta};
+use crate::gate::{EvalOptions, EvaluationPlan, GateEvaluator, QuarantineDelta};
 use crate::generalize::generalize_value;
 use crate::ingest::ingest_array_column;
 use crate::normalize::normalize_value;
@@ -331,6 +331,8 @@ pub struct EngineState {
     pub degraded: Option<String>,
     pub quarantine_index: QuarantineIndex,
     pub erosion_events: Vec<ErosionEventRecord>,
+    pub provenance_sources: hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>,
+    pub burst_history: hashbrown::HashMap<String, Vec<(f64, usize)>>,
 }
 
 /// Snapshot header JSON structure per Section 12.1.
@@ -361,6 +363,10 @@ pub struct SnapshotBody {
     pub quarantine_index: QuarantineIndex,
     #[serde(default)]
     pub erosion_events: Vec<ErosionEventRecord>,
+    #[serde(default)]
+    pub provenance_sources: hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>,
+    #[serde(default)]
+    pub burst_history: hashbrown::HashMap<String, Vec<(f64, usize)>>,
 }
 
 /// Spool header JSON structure per Section 12.2.
@@ -424,6 +430,8 @@ impl EngineCore {
             degraded: None,
             quarantine_index: QuarantineIndex::new(),
             erosion_events: Vec::new(),
+            provenance_sources: hashbrown::HashMap::new(),
+            burst_history: hashbrown::HashMap::new(),
         };
 
         Ok(Self {
@@ -669,6 +677,8 @@ impl EngineCore {
                 sequence: st.sequence,
                 quarantine_index: st.quarantine_index.clone(),
                 erosion_events: st.erosion_events.clone(),
+                provenance_sources: st.provenance_sources.clone(),
+                burst_history: st.burst_history.clone(),
             };
             let body_bytes = bincode::serialize(&body)
                 .map_err(|e| CoreError::InvalidValue(format!("Failed to serialize body: {e}")))?;
@@ -857,6 +867,8 @@ impl EngineCore {
         st.sequence = body.sequence;
         st.quarantine_index = body.quarantine_index;
         st.erosion_events = body.erosion_events;
+        st.provenance_sources = body.provenance_sources;
+        st.burst_history = body.burst_history;
 
         Ok(header)
     }
@@ -1127,10 +1139,7 @@ impl EngineCore {
         Ok(())
     }
 
-    pub fn query_class_counts(
-        &self,
-        batch: &RecordBatch,
-    ) -> Result<Vec<(String, u32)>, CoreError> {
+    pub fn query_class_counts(&self, batch: &RecordBatch) -> Result<Vec<(String, u32)>, CoreError> {
         let ingested = crate::ingest::ingest_record_batch(batch, &self.policy)?;
         let num_qis = self.policy.quasi_identifiers.len();
         let st = self.state.read();
@@ -1250,9 +1259,7 @@ impl EngineCore {
         let (plan, elapsed) = {
             let st = self.state.read();
             let start = std::time::Instant::now();
-            let res = evaluate_batch(
-                batch,
-                batch_id,
+            let evaluator = GateEvaluator::new(
                 &self.policy,
                 &self.policy_hash,
                 &st.dictionaries,
@@ -1262,8 +1269,11 @@ impl EngineCore {
                 &st.watermark,
                 st.degraded.is_some(),
                 self.audit_key.as_ref().map(|k| k.as_slice()),
-                opts,
-            );
+            )
+            .with_provenance_sources(Some(&st.provenance_sources))
+            .with_burst_history(Some(&st.burst_history));
+
+            let res = evaluator.evaluate(batch, batch_id, opts);
             (res, start.elapsed().as_secs_f64())
         };
 
@@ -1342,6 +1352,31 @@ impl EngineCore {
                 if !candidate_class_ids.iter().any(|c| c == cid) {
                     candidate_class_ids.push(cid.to_string());
                 }
+            }
+
+            // 3b. Update provenance sources with permanent class key
+            if !delta.sources.is_empty() {
+                let entry = st
+                    .provenance_sources
+                    .entry(perm_class_key.clone())
+                    .or_default();
+                for s in &delta.sources {
+                    entry.insert(s.clone());
+                }
+            }
+        }
+
+        // 3c. Record burst arrival counts per source
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64();
+        for (src, &cnt) in &plan.burst_batch_sources {
+            let entry = st.burst_history.entry(src.clone()).or_default();
+            entry.push((now_secs, cnt));
+            if let Some(burst_cfg) = &self.policy.burst {
+                let cutoff = now_secs - (burst_cfg.window_seconds * 2.0).max(60.0);
+                entry.retain(|(t, _)| *t >= cutoff);
             }
         }
 
@@ -1625,12 +1660,35 @@ impl EngineCore {
 
     pub fn metrics(&self) -> HashMap<String, f64> {
         let st = self.state.read();
-        self.metrics.to_map(
+        let mut m = self.metrics.to_map(
             st.trie.classes(),
             st.trie.memory_bytes(),
             st.degraded.is_some(),
             st.quarantine_index.open_rows(),
-        )
+        );
+        let prov_count: usize = st.provenance_sources.values().map(|s| s.len()).sum();
+        let mut prov_bytes = st.provenance_sources.capacity()
+            * (std::mem::size_of::<ClassKey>() + std::mem::size_of::<hashbrown::HashSet<String>>());
+        for (ck, set) in &st.provenance_sources {
+            prov_bytes += ck.capacity() * std::mem::size_of::<u32>();
+            prov_bytes += set.capacity() * std::mem::size_of::<String>();
+            for s in set {
+                prov_bytes += s.capacity();
+            }
+        }
+        m.insert(
+            "aegis_provenance_sources_count".to_string(),
+            prov_count as f64,
+        );
+        m.insert(
+            "aegis_provenance_memory_bytes".to_string(),
+            prov_bytes as f64,
+        );
+        m.insert(
+            "aegis_burst_tracked_sources_count".to_string(),
+            st.burst_history.len() as f64,
+        );
+        m
     }
 
     pub fn memory_bytes(&self) -> usize {
@@ -1640,6 +1698,15 @@ impl EngineCore {
             total += d.len() * 32;
         }
         total += st.quarantine_index.memory_bytes();
+        total += st.provenance_sources.capacity()
+            * (std::mem::size_of::<ClassKey>() + std::mem::size_of::<hashbrown::HashSet<String>>());
+        for (ck, set) in &st.provenance_sources {
+            total += ck.capacity() * std::mem::size_of::<u32>();
+            total += set.capacity() * std::mem::size_of::<String>();
+            for s in set {
+                total += s.capacity();
+            }
+        }
         total
     }
 

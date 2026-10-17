@@ -220,6 +220,7 @@ pub struct ClassDelta {
     pub novel_values: Vec<NovelValue>,
     pub row_count: u32,
     pub entity_counts: SmallVec<[(u128, u32); 4]>,
+    pub sources: Vec<String>,
 }
 
 /// Quarantined class delta recording BELOW_K classes for reconciliation (LLR-GATE-002).
@@ -251,6 +252,7 @@ pub struct EvaluationPlan {
     pub stage_stats: StageStats,
     pub elapsed_seconds: f64,
     pub unclassified_columns: Vec<String>,
+    pub burst_batch_sources: hashbrown::HashMap<String, usize>,
 }
 
 /// Validates batch identifier per Section 9.3:
@@ -320,6 +322,8 @@ pub struct GateEvaluator<'a> {
     pub base_watermark: &'a str,
     pub degraded: bool,
     pub audit_key: Option<&'a [u8]>,
+    pub provenance_sources: Option<&'a hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>>,
+    pub burst_history: Option<&'a hashbrown::HashMap<String, Vec<(f64, usize)>>>,
 }
 
 impl<'a> GateEvaluator<'a> {
@@ -345,7 +349,25 @@ impl<'a> GateEvaluator<'a> {
             base_watermark,
             degraded,
             audit_key,
+            provenance_sources: None,
+            burst_history: None,
         }
+    }
+
+    pub fn with_provenance_sources(
+        mut self,
+        sources: Option<&'a hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>>,
+    ) -> Self {
+        self.provenance_sources = sources;
+        self
+    }
+
+    pub fn with_burst_history(
+        mut self,
+        history: Option<&'a hashbrown::HashMap<String, Vec<(f64, usize)>>>,
+    ) -> Self {
+        self.burst_history = history;
+        self
     }
 
     /// Evaluates a RecordBatch through Steps A to G.
@@ -452,6 +474,7 @@ impl<'a> GateEvaluator<'a> {
                 stage_stats: StageStats::default(),
                 elapsed_seconds: elapsed,
                 unclassified_columns: unclassified,
+                burst_batch_sources: hashbrown::HashMap::new(),
             });
         }
 
@@ -579,6 +602,107 @@ impl<'a> GateEvaluator<'a> {
         }
 
         // -------------------------------------------------------------
+        // Step D.2: Provenance source extraction & Burst detection (P2)
+        // -------------------------------------------------------------
+        let mut row_provenance_sources: Vec<Option<String>> = vec![None; num_rows];
+        if let Some(prov_cfg) = &self.policy.provenance {
+            if let Ok(col_idx) = schema.index_of(&prov_cfg.column) {
+                let col = batch.column(col_idx);
+                for &r in &remaining_candidates {
+                    if !col.is_null(r) {
+                        let src_str = if col.data_type() == &DataType::Utf8 {
+                            col.as_string::<i32>().value(r).to_string()
+                        } else if col.data_type() == &DataType::Int64 {
+                            col.as_primitive::<arrow_array::types::Int64Type>()
+                                .value(r)
+                                .to_string()
+                        } else {
+                            format!("{:?}", col)
+                        };
+                        row_provenance_sources[r] = Some(src_str);
+                    }
+                }
+            }
+        }
+
+        let mut burst_batch_sources: hashbrown::HashMap<String, usize> = hashbrown::HashMap::new();
+        if let Some(burst_cfg) = &self.policy.burst {
+            if let Ok(col_idx) = schema.index_of(&burst_cfg.source_column) {
+                let col = batch.column(col_idx);
+                let mut source_per_row: Vec<Option<String>> = vec![None; num_rows];
+                for &r in &remaining_candidates {
+                    if !col.is_null(r) {
+                        let src_str = if col.data_type() == &DataType::Utf8 {
+                            col.as_string::<i32>().value(r).to_string()
+                        } else if col.data_type() == &DataType::Int64 {
+                            col.as_primitive::<arrow_array::types::Int64Type>()
+                                .value(r)
+                                .to_string()
+                        } else {
+                            format!("{:?}", col)
+                        };
+                        *burst_batch_sources.entry(src_str.clone()).or_insert(0) += 1;
+                        source_per_row[r] = Some(src_str);
+                    }
+                }
+
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs_f64();
+
+                let mut burst_quarantined_sources: hashbrown::HashSet<String> =
+                    hashbrown::HashSet::new();
+                if let Some(history) = self.burst_history {
+                    for (src, &batch_count) in &burst_batch_sources {
+                        if let Some(entries) = history.get(src) {
+                            let window_start = now_secs - burst_cfg.window_seconds;
+                            let window_samples: Vec<f64> = entries
+                                .iter()
+                                .filter(|(t, _)| *t >= window_start)
+                                .map(|(_, c)| *c as f64)
+                                .collect();
+
+                            if window_samples.len() >= burst_cfg.min_samples {
+                                let n = window_samples.len() as f64;
+                                let mean = window_samples.iter().sum::<f64>() / n;
+                                let variance = window_samples
+                                    .iter()
+                                    .map(|x| (x - mean).powi(2))
+                                    .sum::<f64>()
+                                    / (n - 1.0);
+                                let stddev = variance.sqrt();
+                                let z_score = if stddev > 1e-6 {
+                                    (batch_count as f64 - mean) / stddev
+                                } else if batch_count as f64 > mean {
+                                    f64::INFINITY
+                                } else {
+                                    0.0
+                                };
+                                if z_score > burst_cfg.max_z_score {
+                                    burst_quarantined_sources.insert(src.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !burst_quarantined_sources.is_empty() {
+                    remaining_candidates.retain(|&r| {
+                        if let Some(src) = &source_per_row[r] {
+                            if burst_quarantined_sources.contains(src) {
+                                row_verdicts[r] = RowVerdict::Quarantined;
+                                row_reasons[r] = RowReason::Burst;
+                                return false;
+                            }
+                        }
+                        true
+                    });
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
         // Step E: Aggregate candidate counts per class
         // -------------------------------------------------------------
         let mut provisional_dicts: Vec<BatchProvisionalDict> =
@@ -633,6 +757,7 @@ impl<'a> GateEvaluator<'a> {
                 &row_class_keys,
                 &row_entity_ids,
                 &evaluated_qi_values,
+                &row_provenance_sources,
                 &mut row_verdicts,
                 &mut row_reasons,
                 &mut stage_stats,
@@ -643,6 +768,7 @@ impl<'a> GateEvaluator<'a> {
                 &row_class_keys,
                 &row_entity_ids,
                 &evaluated_qi_values,
+                &row_provenance_sources,
                 &mut row_verdicts,
                 &mut row_reasons,
                 &mut stage_stats,
@@ -695,6 +821,7 @@ impl<'a> GateEvaluator<'a> {
             &row_reasons,
             &row_class_keys,
             &row_entity_ids,
+            &row_provenance_sources,
             &evaluated_qi_values,
             &provisional_dicts,
             batch_id,
@@ -776,6 +903,7 @@ impl<'a> GateEvaluator<'a> {
             stage_stats,
             elapsed_seconds: elapsed,
             unclassified_columns: unclassified,
+            burst_batch_sources,
         })
     }
 
@@ -787,6 +915,7 @@ impl<'a> GateEvaluator<'a> {
         row_class_keys: &[Option<ClassKey>],
         row_entity_ids: &[Option<u128>],
         evaluated_qi_values: &[Option<Vec<Value>>],
+        row_provenance_sources: &[Option<String>],
         row_verdicts: &mut [RowVerdict],
         row_reasons: &mut [RowReason],
         stats: &mut StageStats,
@@ -820,11 +949,16 @@ impl<'a> GateEvaluator<'a> {
             let class_key = items[start].0;
             let class_rows: Vec<usize> = items[start..end].iter().map(|it| it.1).collect();
             let entities: Vec<u128> = items[start..end].iter().filter_map(|it| it.2).collect();
+            let sources: Vec<String> = class_rows
+                .iter()
+                .filter_map(|&r| row_provenance_sources[r].clone())
+                .collect();
 
             let (verdict, reason) = self.decide_single_class(
                 class_key,
                 &class_rows,
                 &entities,
+                &sources,
                 evaluated_qi_values,
                 stats,
             )?;
@@ -841,13 +975,14 @@ impl<'a> GateEvaluator<'a> {
     }
 
     /// Step F decision procedure for Large Path (hash aggregation, sorted class keys).
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn decide_large_path(
         &self,
         candidate_rows: &[usize],
         row_class_keys: &[Option<ClassKey>],
         row_entity_ids: &[Option<u128>],
         evaluated_qi_values: &[Option<Vec<Value>>],
+        row_provenance_sources: &[Option<String>],
         row_verdicts: &mut [RowVerdict],
         row_reasons: &mut [RowReason],
         stats: &mut StageStats,
@@ -856,15 +991,18 @@ impl<'a> GateEvaluator<'a> {
             return Ok(());
         }
 
-        let mut map: HashMap<ClassKey, (Vec<usize>, Vec<u128>)> = HashMap::new();
+        let mut map: HashMap<ClassKey, (Vec<usize>, Vec<u128>, Vec<String>)> = HashMap::new();
         for &idx in candidate_rows {
             let ck = row_class_keys[idx].as_ref().unwrap();
             let entry = map
                 .entry(ck.clone())
-                .or_insert_with(|| (Vec::new(), Vec::new()));
+                .or_insert_with(|| (Vec::new(), Vec::new(), Vec::new()));
             entry.0.push(idx);
             if let Some(ent) = row_entity_ids[idx] {
                 entry.1.push(ent);
+            }
+            if let Some(src) = &row_provenance_sources[idx] {
+                entry.2.push(src.clone());
             }
         }
 
@@ -872,9 +1010,15 @@ impl<'a> GateEvaluator<'a> {
         sorted_keys.sort();
 
         for ck in &sorted_keys {
-            let (class_rows, entities) = map.get(ck).unwrap();
-            let (verdict, reason) =
-                self.decide_single_class(ck, class_rows, entities, evaluated_qi_values, stats)?;
+            let (class_rows, entities, sources) = map.get(ck).unwrap();
+            let (verdict, reason) = self.decide_single_class(
+                ck,
+                class_rows,
+                entities,
+                sources,
+                evaluated_qi_values,
+                stats,
+            )?;
 
             for &idx in class_rows {
                 row_verdicts[idx] = verdict;
@@ -886,11 +1030,13 @@ impl<'a> GateEvaluator<'a> {
     }
 
     /// Normative Step F decision logic for a single class.
+    #[allow(clippy::too_many_arguments)]
     fn decide_single_class(
         &self,
         class_key: &ClassKey,
         class_rows: &[usize],
         entities: &[u128],
+        sources: &[String],
         evaluated_qi_values: &[Option<Vec<Value>>],
         stats: &mut StageStats,
     ) -> Result<(RowVerdict, RowReason), CoreError> {
@@ -907,10 +1053,32 @@ impl<'a> GateEvaluator<'a> {
 
         let k = self.policy.k;
 
+        // Check provenance diversity (AEG-ADV-003)
+        let satisfies_provenance = if let Some(prov_cfg) = &self.policy.provenance {
+            let mut distinct_sources: hashbrown::HashSet<&str> = hashbrown::HashSet::new();
+            if let Some(history) = self.provenance_sources {
+                if let Some(hist_set) = history.get(class_key) {
+                    for s in hist_set {
+                        distinct_sources.insert(s.as_str());
+                    }
+                }
+            }
+            for s in sources {
+                distinct_sources.insert(s.as_str());
+            }
+            distinct_sources.len() >= prov_cfg.min_distinct_sources
+        } else {
+            true
+        };
+
         // F.1: Short-circuit (candidate_count(t) >= k)
         if cand_count >= k {
             stats.short_circuit += 1;
-            return Ok((RowVerdict::Admitted, RowReason::None));
+            if satisfies_provenance {
+                return Ok((RowVerdict::Admitted, RowReason::None));
+            } else {
+                return Ok((RowVerdict::Quarantined, RowReason::Provenance));
+            }
         }
 
         // F.2: Stage 1 void evaluation (if available and fresh)
@@ -970,14 +1138,22 @@ impl<'a> GateEvaluator<'a> {
                     self.trie
                         .evaluate_class_entity_admission(class_key, &unique_entities, k);
                 if admitted {
-                    Ok((RowVerdict::Admitted, RowReason::None))
+                    if satisfies_provenance {
+                        Ok((RowVerdict::Admitted, RowReason::None))
+                    } else {
+                        Ok((RowVerdict::Quarantined, RowReason::Provenance))
+                    }
                 } else {
                     Ok((RowVerdict::Quarantined, RowReason::BelowK))
                 }
             } else {
                 let hist = self.trie.lookup(class_key);
                 if hist + cand_count >= k {
-                    Ok((RowVerdict::Admitted, RowReason::None))
+                    if satisfies_provenance {
+                        Ok((RowVerdict::Admitted, RowReason::None))
+                    } else {
+                        Ok((RowVerdict::Quarantined, RowReason::Provenance))
+                    }
                 } else {
                     Ok((RowVerdict::Quarantined, RowReason::BelowK))
                 }
@@ -997,13 +1173,16 @@ impl<'a> GateEvaluator<'a> {
         row_reasons: &[RowReason],
         row_class_keys: &[Option<ClassKey>],
         row_entity_ids: &[Option<u128>],
+        row_provenance_sources: &[Option<String>],
         evaluated_qi_values: &[Option<Vec<Value>>],
         provisional_dicts: &[BatchProvisionalDict],
         batch_id: &str,
         is_shadow: bool,
     ) -> (Vec<ClassDelta>, Vec<QuarantineDelta>) {
-        let mut class_to_admitted_rows: HashMap<ClassKey, (u32, HashMap<u128, u32>, usize)> =
-            HashMap::new();
+        let mut class_to_admitted_rows: HashMap<
+            ClassKey,
+            (u32, HashMap<u128, u32>, hashbrown::HashSet<String>, usize),
+        > = HashMap::new();
         let mut class_to_quarantined_rows: HashMap<
             ClassKey,
             (u32, SmallVec<[u128; 4]>, Vec<String>, usize),
@@ -1017,12 +1196,17 @@ impl<'a> GateEvaluator<'a> {
                 if is_shadow || v == RowVerdict::Admitted {
                     let entry = class_to_admitted_rows
                         .entry(ck.clone())
-                        .or_insert_with(|| (0, HashMap::new(), i));
+                        .or_insert_with(|| (0, HashMap::new(), hashbrown::HashSet::new(), i));
                     entry.0 += 1;
                     if let Some(ent) = row_entity_ids[i] {
                         *entry.1.entry(ent).or_insert(0) += 1;
                     }
-                } else if v == RowVerdict::Quarantined && r == RowReason::BelowK {
+                    if let Some(src) = &row_provenance_sources[i] {
+                        entry.2.insert(src.clone());
+                    }
+                } else if v == RowVerdict::Quarantined
+                    && (r == RowReason::BelowK || r == RowReason::Provenance)
+                {
                     let entry = class_to_quarantined_rows
                         .entry(ck.clone())
                         .or_insert_with(|| (0, SmallVec::new(), Vec::new(), i));
@@ -1039,7 +1223,7 @@ impl<'a> GateEvaluator<'a> {
 
         // Build ClassDeltas
         let mut deltas = Vec::with_capacity(class_to_admitted_rows.len());
-        for (ck, (row_count, ent_counts, sample_row_idx)) in class_to_admitted_rows {
+        for (ck, (row_count, ent_counts, sources_set, sample_row_idx)) in class_to_admitted_rows {
             // Find novel values for this class key
             let mut novel_values = Vec::new();
             if let Some(row_vals) = &evaluated_qi_values[sample_row_idx] {
@@ -1068,11 +1252,15 @@ impl<'a> GateEvaluator<'a> {
             }
             ent_vec.sort_by_key(|e| e.0);
 
+            let mut sources_vec: Vec<String> = sources_set.into_iter().collect();
+            sources_vec.sort();
+
             deltas.push(ClassDelta {
                 class_key: ck,
                 novel_values,
                 row_count,
                 entity_counts: ent_vec,
+                sources: sources_vec,
             });
         }
         deltas.sort_by(|a, b| a.class_key.cmp(&b.class_key));

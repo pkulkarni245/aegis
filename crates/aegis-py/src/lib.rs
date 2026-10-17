@@ -536,9 +536,7 @@ impl Engine {
         let rb = extract_record_batch(batch)?;
         let inner = self.inner.clone();
         let wm = watermark.to_string();
-        let erosions = catch_and_map(py, move || {
-            py.detach(move || inner.retract(&rb, &wm))
-        })?;
+        let erosions = catch_and_map(py, move || py.detach(move || inner.retract(&rb, &wm)))?;
         let list = pyo3::types::PyList::empty(py);
         for rec in erosions {
             let d = pyo3::types::PyDict::new(py);
@@ -556,9 +554,7 @@ impl Engine {
     fn undo_retract(&self, py: Python<'_>, batch: &Bound<'_, PyAny>) -> PyResult<()> {
         let rb = extract_record_batch(batch)?;
         let inner = self.inner.clone();
-        catch_and_map(py, move || {
-            py.detach(move || inner.undo_retract(&rb))
-        })
+        catch_and_map(py, move || py.detach(move || inner.undo_retract(&rb)))
     }
 
     fn open_erosion_events<'py>(
@@ -675,9 +671,7 @@ impl Engine {
     ) -> PyResult<Vec<(String, u32)>> {
         let rb = extract_record_batch(batch)?;
         let inner = self.inner.clone();
-        catch_and_map(py, move || {
-            py.detach(move || inner.query_class_counts(&rb))
-        })
+        catch_and_map(py, move || py.detach(move || inner.query_class_counts(&rb)))
     }
 
     #[pyo3(signature = (batch, batch_id, *, batch_id_column = false, path = "auto", release = false))]

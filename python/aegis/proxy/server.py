@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -40,6 +41,20 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
         logger.debug(
             "%s - - [%s] %s", self.address_string(), self.log_date_time_string(), format % args
         )
+
+    def handle_one_request(self) -> None:
+        """Handle a single HTTP request, recording arrival time for AEG-ADV-006."""
+        self._start_time = time.monotonic()
+        super().handle_one_request()
+
+    def end_headers(self) -> None:
+        """Enforce response-time floor before emitting headers and payload per AEG-ADV-006."""
+        min_floor = getattr(self.server, "min_response_time_seconds", 0.0)
+        if min_floor > 0.0 and hasattr(self, "_start_time"):
+            elapsed = time.monotonic() - self._start_time
+            if elapsed < min_floor:
+                time.sleep(min_floor - elapsed)
+        super().end_headers()
 
     def do_POST(self) -> None:
         """Handle POST requests, intercepting CommitTableRequest."""
@@ -148,11 +163,13 @@ class IcebergProxyServer(HTTPServer):
         server_address: tuple[str, int],
         gate: AegisGate,
         upstream_url: str = "mock",
+        min_response_time_ms: float = 0.0,
     ) -> None:
         super().__init__(server_address, IcebergProxyHandler)
         self.gate = gate
         self.upstream_url = upstream_url
         self.should_intercept_commits = True
+        self.min_response_time_seconds = max(0.0, min_response_time_ms / 1000.0)
 
     def evaluate_commit(self, commit_data: dict[str, Any]) -> tuple[bool, str, list[str]]:
         """Evaluate a CommitTableRequest.
@@ -231,11 +248,13 @@ class IcebergCatalogProxy:
         upstream_url: str = "mock",
         host: str = "127.0.0.1",
         port: int = 8181,
+        min_response_time_ms: float = 0.0,
     ) -> None:
         self.gate = gate
         self.upstream_url = upstream_url
         self.host = host
         self.port = port
+        self.min_response_time_ms = min_response_time_ms
         self.server: Optional[IcebergProxyServer] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -243,7 +262,12 @@ class IcebergCatalogProxy:
         """Start the proxy server in a background thread."""
         if self.server is not None:
             return
-        self.server = IcebergProxyServer((self.host, self.port), self.gate, self.upstream_url)
+        self.server = IcebergProxyServer(
+            (self.host, self.port),
+            self.gate,
+            self.upstream_url,
+            min_response_time_ms=self.min_response_time_ms,
+        )
         self._thread = threading.Thread(
             target=self.server.serve_forever,
             name="iceberg-proxy",
