@@ -1,11 +1,11 @@
 {
   "protocol_version": "1.0",
-  "timestamp": "2026-10-16T20:29:57Z",
+  "timestamp": "2026-10-17T12:15:50Z",
   "system": {
-    "os": "Linux-6.1.0-53-cloud-amd64-x86_64-with-glibc2.36",
-    "cpu_model": "Intel(R) Xeon(R) CPU @ 2.20GHz",
-    "cpu_cores": 2,
-    "ram_total_gb": 3.83,
+    "os": "Linux-6.1.0-49-cloud-amd64-x86_64-with-glibc2.36",
+    "cpu_model": "AMD EPYC 7B13",
+    "cpu_cores": 16,
+    "ram_total_gb": 31.35,
     "python_version": "3.11.2",
     "pyarrow_version": "26.0.0",
     "duckdb_version": "1.5.6"
@@ -15,26 +15,26 @@
       "rows_count": 100000,
       "d_dimensions": 7,
       "performance": {
-        "build_time_seconds": 0.4558,
+        "build_time_seconds": 0.0898,
         "classes_count": 94832,
         "trie_memory_bytes": 21333634,
         "bytes_per_class": 224.96,
-        "throughput_rows_per_s": 107728.9,
-        "latency_p50_ms": 4.0563,
-        "latency_p90_ms": 5.1281,
-        "latency_p99_ms": 132.9116,
+        "throughput_rows_per_s": 578605.82,
+        "latency_p50_ms": 1.705,
+        "latency_p90_ms": 1.7498,
+        "latency_p99_ms": 2.3416,
         "batch_size": 1000,
         "eval_iterations": 50
       },
       "baselines": {
-        "duckdb_full_scan_seconds": 0.2843,
-        "duckdb_materialized_lookup_seconds": 0.0041,
-        "hashed_baseline_build_seconds": 0.4971,
+        "duckdb_full_scan_seconds": 0.0701,
+        "duckdb_materialized_lookup_seconds": 0.0007,
+        "hashed_baseline_build_seconds": 0.0856,
         "hashed_baseline_memory_bytes": 12138496,
-        "hashed_baseline_batch_lookup_ms": 2.4175,
+        "hashed_baseline_batch_lookup_ms": 0.7396,
         "python_prototype_throughput_rows_per_s": 247094.0,
         "python_prototype_build_seconds": 13.98,
-        "stage2_without_stage1_throughput_rows_per_s": 111117.1
+        "stage2_without_stage1_throughput_rows_per_s": 597019.71
       },
       "memory_model": {
         "M_total_bytes": 21366306,
@@ -50,55 +50,55 @@
       "batch_size_sweep": [
         {
           "batch_size": 1,
-          "throughput_rows_per_s": 5033.9,
-          "latency_p99_ms": 0.2102
+          "throughput_rows_per_s": 22896.32,
+          "latency_p99_ms": 0.056
         },
         {
           "batch_size": 10,
-          "throughput_rows_per_s": 45575.49,
-          "latency_p99_ms": 0.256
+          "throughput_rows_per_s": 158637.5,
+          "latency_p99_ms": 0.0757
         },
         {
           "batch_size": 100,
-          "throughput_rows_per_s": 105788.72,
-          "latency_p99_ms": 1.2387
+          "throughput_rows_per_s": 480128.56,
+          "latency_p99_ms": 0.2326
         },
         {
           "batch_size": 1000,
-          "throughput_rows_per_s": 161318.66,
-          "latency_p99_ms": 128.9112
+          "throughput_rows_per_s": 593591.36,
+          "latency_p99_ms": 1.72
         },
         {
           "batch_size": 10000,
-          "throughput_rows_per_s": 109463.61,
-          "latency_p99_ms": 169.1533
+          "throughput_rows_per_s": 580359.73,
+          "latency_p99_ms": 17.5966
         }
       ],
       "thread_sweep": [
         {
           "threads": 1,
-          "throughput_rows_per_s": 171174.74,
-          "duration_seconds": 0.2921
+          "throughput_rows_per_s": 592273.86,
+          "duration_seconds": 0.0844
         },
         {
           "threads": 2,
-          "throughput_rows_per_s": 146816.99,
-          "duration_seconds": 0.6811
+          "throughput_rows_per_s": 1182721.54,
+          "duration_seconds": 0.0846
         },
         {
           "threads": 4,
-          "throughput_rows_per_s": 161113.18,
-          "duration_seconds": 1.2414
+          "throughput_rows_per_s": 2269194.16,
+          "duration_seconds": 0.0881
         },
         {
           "threads": 8,
-          "throughput_rows_per_s": 158985.62,
-          "duration_seconds": 2.516
+          "throughput_rows_per_s": 4311349.4,
+          "duration_seconds": 0.0928
         },
         {
           "threads": 16,
-          "throughput_rows_per_s": 157249.3,
-          "duration_seconds": 5.0875
+          "throughput_rows_per_s": 5356679.71,
+          "duration_seconds": 0.1493
         }
       ],
       "invariants": {
@@ -111,26 +111,26 @@
       "rows_count": 100000,
       "d_dimensions": 7,
       "performance": {
-        "build_time_seconds": 0.3125,
+        "build_time_seconds": 0.0813,
         "classes_count": 100000,
         "trie_memory_bytes": 39733986,
         "bytes_per_class": 397.34,
-        "throughput_rows_per_s": 164282.83,
-        "latency_p50_ms": 3.5529,
-        "latency_p90_ms": 4.1937,
-        "latency_p99_ms": 129.975,
+        "throughput_rows_per_s": 607810.92,
+        "latency_p50_ms": 1.6434,
+        "latency_p90_ms": 1.662,
+        "latency_p99_ms": 1.6805,
         "batch_size": 1000,
         "eval_iterations": 50
       },
       "baselines": {
-        "duckdb_full_scan_seconds": 0.4099,
-        "duckdb_materialized_lookup_seconds": 0.0013,
-        "hashed_baseline_build_seconds": 0.4445,
+        "duckdb_full_scan_seconds": 0.0775,
+        "duckdb_materialized_lookup_seconds": 0.0007,
+        "hashed_baseline_build_seconds": 0.0917,
         "hashed_baseline_memory_bytes": 12800000,
-        "hashed_baseline_batch_lookup_ms": 2.548,
+        "hashed_baseline_batch_lookup_ms": 0.7885,
         "python_prototype_throughput_rows_per_s": 247094.0,
         "python_prototype_build_seconds": 13.98,
-        "stage2_without_stage1_throughput_rows_per_s": 108757.0
+        "stage2_without_stage1_throughput_rows_per_s": 600870.24
       },
       "memory_model": {
         "M_total_bytes": 39766658,
@@ -146,55 +146,55 @@
       "batch_size_sweep": [
         {
           "batch_size": 1,
-          "throughput_rows_per_s": 5166.96,
-          "latency_p99_ms": 0.2138
+          "throughput_rows_per_s": 22890.4,
+          "latency_p99_ms": 0.0559
         },
         {
           "batch_size": 10,
-          "throughput_rows_per_s": 35739.86,
-          "latency_p99_ms": 0.3651
+          "throughput_rows_per_s": 168454.75,
+          "latency_p99_ms": 0.0727
         },
         {
           "batch_size": 100,
-          "throughput_rows_per_s": 107926.36,
-          "latency_p99_ms": 0.975
+          "throughput_rows_per_s": 503851.65,
+          "latency_p99_ms": 0.2171
         },
         {
           "batch_size": 1000,
-          "throughput_rows_per_s": 150240.98,
-          "latency_p99_ms": 132.0427
+          "throughput_rows_per_s": 598681.96,
+          "latency_p99_ms": 1.7066
         },
         {
           "batch_size": 10000,
-          "throughput_rows_per_s": 105739.63,
-          "latency_p99_ms": 173.9388
+          "throughput_rows_per_s": 563144.5,
+          "latency_p99_ms": 18.0463
         }
       ],
       "thread_sweep": [
         {
           "threads": 1,
-          "throughput_rows_per_s": 111775.5,
-          "duration_seconds": 0.4473
+          "throughput_rows_per_s": 605335.35,
+          "duration_seconds": 0.0826
         },
         {
           "threads": 2,
-          "throughput_rows_per_s": 189176.68,
-          "duration_seconds": 0.5286
+          "throughput_rows_per_s": 1195289.26,
+          "duration_seconds": 0.0837
         },
         {
           "threads": 4,
-          "throughput_rows_per_s": 159800.8,
-          "duration_seconds": 1.2516
+          "throughput_rows_per_s": 2270247.29,
+          "duration_seconds": 0.0881
         },
         {
           "threads": 8,
-          "throughput_rows_per_s": 159990.65,
-          "duration_seconds": 2.5001
+          "throughput_rows_per_s": 3172156.59,
+          "duration_seconds": 0.1261
         },
         {
           "threads": 16,
-          "throughput_rows_per_s": 152936.15,
-          "duration_seconds": 5.2309
+          "throughput_rows_per_s": 5490460.2,
+          "duration_seconds": 0.1457
         }
       ],
       "invariants": {
@@ -207,26 +207,26 @@
       "rows_count": 32561,
       "d_dimensions": 9,
       "performance": {
-        "build_time_seconds": 0.5111,
+        "build_time_seconds": 0.117,
         "classes_count": 32561,
         "trie_memory_bytes": 9004386,
         "bytes_per_class": 276.54,
-        "throughput_rows_per_s": 38264.25,
-        "latency_p50_ms": 12.2447,
-        "latency_p90_ms": 137.3574,
-        "latency_p99_ms": 144.4167,
+        "throughput_rows_per_s": 198606.96,
+        "latency_p50_ms": 5.0325,
+        "latency_p90_ms": 5.0573,
+        "latency_p99_ms": 5.2198,
         "batch_size": 1000,
         "eval_iterations": 50
       },
       "baselines": {
-        "duckdb_full_scan_seconds": 0.2566,
-        "duckdb_materialized_lookup_seconds": 0.0015,
-        "hashed_baseline_build_seconds": 0.2245,
+        "duckdb_full_scan_seconds": 0.0547,
+        "duckdb_materialized_lookup_seconds": 0.0006,
+        "hashed_baseline_build_seconds": 0.0441,
         "hashed_baseline_memory_bytes": 4688784,
-        "hashed_baseline_batch_lookup_ms": 2.054,
+        "hashed_baseline_batch_lookup_ms": 1.1465,
         "python_prototype_throughput_rows_per_s": 247094.0,
         "python_prototype_build_seconds": 13.98,
-        "stage2_without_stage1_throughput_rows_per_s": 46617.17
+        "stage2_without_stage1_throughput_rows_per_s": 199233.02
       },
       "memory_model": {
         "M_total_bytes": 9045250,
@@ -242,55 +242,55 @@
       "batch_size_sweep": [
         {
           "batch_size": 1,
-          "throughput_rows_per_s": 3690.87,
-          "latency_p99_ms": 0.2939
+          "throughput_rows_per_s": 17190.88,
+          "latency_p99_ms": 0.0716
         },
         {
           "batch_size": 10,
-          "throughput_rows_per_s": 20333.2,
-          "latency_p99_ms": 0.5365
+          "throughput_rows_per_s": 95822.81,
+          "latency_p99_ms": 0.1193
         },
         {
           "batch_size": 100,
-          "throughput_rows_per_s": 47785.94,
-          "latency_p99_ms": 2.4089
+          "throughput_rows_per_s": 178033.44,
+          "latency_p99_ms": 0.5881
         },
         {
           "batch_size": 1000,
-          "throughput_rows_per_s": 40065.69,
-          "latency_p99_ms": 144.3998
+          "throughput_rows_per_s": 197670.13,
+          "latency_p99_ms": 5.1331
         },
         {
           "batch_size": 10000,
-          "throughput_rows_per_s": 42523.7,
-          "latency_p99_ms": 405.6162
+          "throughput_rows_per_s": 186014.72,
+          "latency_p99_ms": 54.0301
         }
       ],
       "thread_sweep": [
         {
           "threads": 1,
-          "throughput_rows_per_s": 40631.55,
-          "duration_seconds": 1.2306
+          "throughput_rows_per_s": 197932.11,
+          "duration_seconds": 0.2526
         },
         {
           "threads": 2,
-          "throughput_rows_per_s": 56064.47,
-          "duration_seconds": 1.7837
+          "throughput_rows_per_s": 393707.22,
+          "duration_seconds": 0.254
         },
         {
           "threads": 4,
-          "throughput_rows_per_s": 47913.02,
-          "duration_seconds": 4.1742
+          "throughput_rows_per_s": 765507.54,
+          "duration_seconds": 0.2613
         },
         {
           "threads": 8,
-          "throughput_rows_per_s": 51448.86,
-          "duration_seconds": 7.7747
+          "throughput_rows_per_s": 1229231.52,
+          "duration_seconds": 0.3254
         },
         {
           "threads": 16,
-          "throughput_rows_per_s": 50024.89,
-          "duration_seconds": 15.992
+          "throughput_rows_per_s": 1776865.13,
+          "duration_seconds": 0.4502
         }
       ],
       "invariants": {
@@ -303,26 +303,26 @@
       "rows_count": 101766,
       "d_dimensions": 6,
       "performance": {
-        "build_time_seconds": 0.2635,
+        "build_time_seconds": 0.0636,
         "classes_count": 101654,
         "trie_memory_bytes": 10811402,
         "bytes_per_class": 106.35,
-        "throughput_rows_per_s": 120903.0,
-        "latency_p50_ms": 3.0705,
-        "latency_p90_ms": 4.0448,
-        "latency_p99_ms": 130.8853,
+        "throughput_rows_per_s": 625806.55,
+        "latency_p50_ms": 1.597,
+        "latency_p90_ms": 1.615,
+        "latency_p99_ms": 1.6298,
         "batch_size": 1000,
         "eval_iterations": 50
       },
       "baselines": {
-        "duckdb_full_scan_seconds": 0.2583,
-        "duckdb_materialized_lookup_seconds": 0.0014,
-        "hashed_baseline_build_seconds": 0.4036,
+        "duckdb_full_scan_seconds": 0.0612,
+        "duckdb_materialized_lookup_seconds": 0.0006,
+        "hashed_baseline_build_seconds": 0.0784,
         "hashed_baseline_memory_bytes": 12198480,
-        "hashed_baseline_batch_lookup_ms": 1.2741,
+        "hashed_baseline_batch_lookup_ms": 0.6619,
         "python_prototype_throughput_rows_per_s": 247094.0,
         "python_prototype_build_seconds": 13.98,
-        "stage2_without_stage1_throughput_rows_per_s": 117195.83
+        "stage2_without_stage1_throughput_rows_per_s": 633315.5
       },
       "memory_model": {
         "M_total_bytes": 10839978,
@@ -338,55 +338,55 @@
       "batch_size_sweep": [
         {
           "batch_size": 1,
-          "throughput_rows_per_s": 5427.17,
-          "latency_p99_ms": 0.2126
+          "throughput_rows_per_s": 24423.06,
+          "latency_p99_ms": 0.0528
         },
         {
           "batch_size": 10,
-          "throughput_rows_per_s": 39122.76,
-          "latency_p99_ms": 0.2673
+          "throughput_rows_per_s": 180266.42,
+          "latency_p99_ms": 0.0691
         },
         {
           "batch_size": 100,
-          "throughput_rows_per_s": 163692.15,
-          "latency_p99_ms": 0.7235
+          "throughput_rows_per_s": 536139.89,
+          "latency_p99_ms": 0.2031
         },
         {
           "batch_size": 1000,
-          "throughput_rows_per_s": 121103.99,
-          "latency_p99_ms": 130.9568
+          "throughput_rows_per_s": 626440.57,
+          "latency_p99_ms": 1.6321
         },
         {
           "batch_size": 10000,
-          "throughput_rows_per_s": 125901.68,
-          "latency_p99_ms": 169.6645
+          "throughput_rows_per_s": 610671.58,
+          "latency_p99_ms": 16.6086
         }
       ],
       "thread_sweep": [
         {
           "threads": 1,
-          "throughput_rows_per_s": 172473.71,
-          "duration_seconds": 0.2899
+          "throughput_rows_per_s": 641474.39,
+          "duration_seconds": 0.0779
         },
         {
           "threads": 2,
-          "throughput_rows_per_s": 191179.23,
-          "duration_seconds": 0.5231
+          "throughput_rows_per_s": 1280783.09,
+          "duration_seconds": 0.0781
         },
         {
           "threads": 4,
-          "throughput_rows_per_s": 157312.26,
-          "duration_seconds": 1.2714
+          "throughput_rows_per_s": 2565864.33,
+          "duration_seconds": 0.0779
         },
         {
           "threads": 8,
-          "throughput_rows_per_s": 159257.15,
-          "duration_seconds": 2.5117
+          "throughput_rows_per_s": 4519224.66,
+          "duration_seconds": 0.0885
         },
         {
           "threads": 16,
-          "throughput_rows_per_s": 169923.18,
-          "duration_seconds": 4.708
+          "throughput_rows_per_s": 6176922.18,
+          "duration_seconds": 0.1295
         }
       ],
       "invariants": {
@@ -399,26 +399,26 @@
       "rows_count": 150000,
       "d_dimensions": 7,
       "performance": {
-        "build_time_seconds": 0.4754,
+        "build_time_seconds": 0.1041,
         "classes_count": 149570,
         "trie_memory_bytes": 11858602,
         "bytes_per_class": 79.28,
-        "throughput_rows_per_s": 160954.42,
-        "latency_p50_ms": 3.6064,
-        "latency_p90_ms": 4.1991,
-        "latency_p99_ms": 131.9693,
+        "throughput_rows_per_s": 613723.19,
+        "latency_p50_ms": 1.6269,
+        "latency_p90_ms": 1.6424,
+        "latency_p99_ms": 1.6543,
         "batch_size": 1000,
         "eval_iterations": 50
       },
       "baselines": {
-        "duckdb_full_scan_seconds": 0.3654,
-        "duckdb_materialized_lookup_seconds": 0.0019,
-        "hashed_baseline_build_seconds": 0.4971,
+        "duckdb_full_scan_seconds": 0.0946,
+        "duckdb_materialized_lookup_seconds": 0.0007,
+        "hashed_baseline_build_seconds": 0.1283,
         "hashed_baseline_memory_bytes": 19144960,
-        "hashed_baseline_batch_lookup_ms": 14.0379,
+        "hashed_baseline_batch_lookup_ms": 0.7104,
         "python_prototype_throughput_rows_per_s": 247094.0,
         "python_prototype_build_seconds": 13.98,
-        "stage2_without_stage1_throughput_rows_per_s": 175527.75
+        "stage2_without_stage1_throughput_rows_per_s": 616120.27
       },
       "memory_model": {
         "M_total_bytes": 11891274,
@@ -434,55 +434,55 @@
       "batch_size_sweep": [
         {
           "batch_size": 1,
-          "throughput_rows_per_s": 5252.3,
-          "latency_p99_ms": 0.22
+          "throughput_rows_per_s": 22581.18,
+          "latency_p99_ms": 0.0574
         },
         {
           "batch_size": 10,
-          "throughput_rows_per_s": 40845.92,
-          "latency_p99_ms": 0.2558
+          "throughput_rows_per_s": 168672.78,
+          "latency_p99_ms": 0.075
         },
         {
           "batch_size": 100,
-          "throughput_rows_per_s": 107572.59,
-          "latency_p99_ms": 0.9018
+          "throughput_rows_per_s": 509111.66,
+          "latency_p99_ms": 0.2158
         },
         {
           "batch_size": 1000,
-          "throughput_rows_per_s": 174135.96,
-          "latency_p99_ms": 129.9344
+          "throughput_rows_per_s": 613430.03,
+          "latency_p99_ms": 1.6757
         },
         {
           "batch_size": 10000,
-          "throughput_rows_per_s": 127640.78,
-          "latency_p99_ms": 169.0734
+          "throughput_rows_per_s": 595876.34,
+          "latency_p99_ms": 17.3948
         }
       ],
       "thread_sweep": [
         {
           "threads": 1,
-          "throughput_rows_per_s": 183332.83,
-          "duration_seconds": 0.2727
+          "throughput_rows_per_s": 617241.89,
+          "duration_seconds": 0.081
         },
         {
           "threads": 2,
-          "throughput_rows_per_s": 197120.6,
-          "duration_seconds": 0.5073
+          "throughput_rows_per_s": 1230693.09,
+          "duration_seconds": 0.0813
         },
         {
           "threads": 4,
-          "throughput_rows_per_s": 164498.78,
-          "duration_seconds": 1.2158
+          "throughput_rows_per_s": 2453607.04,
+          "duration_seconds": 0.0815
         },
         {
           "threads": 8,
-          "throughput_rows_per_s": 177479.96,
-          "duration_seconds": 2.2538
+          "throughput_rows_per_s": 4096161.74,
+          "duration_seconds": 0.0977
         },
         {
           "threads": 16,
-          "throughput_rows_per_s": 168003.09,
-          "duration_seconds": 4.7618
+          "throughput_rows_per_s": 5777581.6,
+          "duration_seconds": 0.1385
         }
       ],
       "invariants": {
@@ -495,17 +495,17 @@
   "target_assessment": {
     "AEG-PERF-001 (Throughput >= 1,000,000 rows/s)": {
       "provisional_target": 1000000,
-      "measured": 160954.42,
+      "measured": 613723.19,
       "passed": false
     },
     "AEG-PERF-002 (p99 latency <= 2 ms per 1k batch)": {
       "provisional_target_ms": 2.0,
-      "measured_ms": 131.9693,
-      "passed": false
+      "measured_ms": 1.6543,
+      "passed": true
     },
     "AEG-PERF-003 (NYC TLC Build <= 3s)": {
       "provisional_target_s": 3.0,
-      "measured_s": 0.4754,
+      "measured_s": 0.1041,
       "passed": true
     },
     "AEG-PERF-005 (Historical files read = 0 bytes)": {
