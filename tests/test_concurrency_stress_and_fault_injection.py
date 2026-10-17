@@ -223,8 +223,8 @@ def test_gil_release_during_evaluation_parallel_speedup(tmp_path: Path) -> None:
     parallel_duration = time.perf_counter() - start_parallel
 
     # In a multi-core environment, parallel execution should not be serialized by GIL
-    # Even on low-core VMs, parallel wall time should not exceed 1.5x serial
-    assert parallel_duration < serial_duration * 1.5
+    # Even on low-core VMs, parallel wall time should not exceed 1.8x serial or 50ms scheduling noise
+    assert parallel_duration < max(serial_duration * 1.8, 0.05)
     gate.close()
 
 

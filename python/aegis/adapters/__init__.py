@@ -11,6 +11,7 @@ from aegis.adapters.base import (
     Stage1Bounds,
     StorageAdapter,
 )
+from aegis.adapters.delta import DeltaAdapter
 from aegis.adapters.duckdb import DuckDBAdapter
 from aegis.adapters.memory import MemoryAdapter
 from aegis.adapters.two_phase import TwoPhaseAdapter
@@ -19,6 +20,7 @@ __all__ = [
     "Capabilities",
     "ChangeSet",
     "CommitResult",
+    "DeltaAdapter",
     "DuckDBAdapter",
     "EnforcementReport",
     "MemoryAdapter",
