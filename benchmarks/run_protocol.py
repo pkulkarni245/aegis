@@ -19,7 +19,7 @@ import random
 import sys
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import duckdb
 import numpy as np
@@ -564,7 +564,7 @@ def run_benchmark_protocol(
     metadata = get_system_metadata()
     dataset_reports: dict[str, Any] = {}
 
-    datasets_to_run = [
+    datasets_to_run: list[tuple[str, Callable[[], pa.Table]]] = [
         (
             "synthetic_zipf",
             lambda: generate_synthetic_dataset(

@@ -311,6 +311,16 @@ impl EngineMetrics {
     }
 }
 
+/// Erosion event record emitted when class count drops from >= k to 1..k-1 (AEG-DEL-003).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ErosionEventRecord {
+    pub class_id: String,
+    pub previous_count: u32,
+    pub current_count: u32,
+    pub watermark: String,
+    pub created_at: String,
+}
+
 /// Engine internal state protected by a single RwLock (LLR-ENG-001).
 pub struct EngineState {
     pub dictionaries: Vec<Dictionary>,
@@ -320,6 +330,7 @@ pub struct EngineState {
     pub sequence: u64,
     pub degraded: Option<String>,
     pub quarantine_index: QuarantineIndex,
+    pub erosion_events: Vec<ErosionEventRecord>,
 }
 
 /// Snapshot header JSON structure per Section 12.1.
@@ -348,6 +359,8 @@ pub struct SnapshotBody {
     pub watermark: String,
     pub sequence: u64,
     pub quarantine_index: QuarantineIndex,
+    #[serde(default)]
+    pub erosion_events: Vec<ErosionEventRecord>,
 }
 
 /// Spool header JSON structure per Section 12.2.
@@ -410,6 +423,7 @@ impl EngineCore {
             sequence: 0,
             degraded: None,
             quarantine_index: QuarantineIndex::new(),
+            erosion_events: Vec::new(),
         };
 
         Ok(Self {
@@ -464,19 +478,35 @@ impl EngineCore {
         Ok(report)
     }
 
+    pub fn compute_class_id_for_key(&self, st: &EngineState, ck: &ClassKey) -> String {
+        let sig_bytes = from_hex_32(&self.schema_signature).unwrap_or([0u8; 32]);
+        let audit_key_bytes = self.audit_key.unwrap_or([0u8; 32]);
+        let mut evaluated_vals = Vec::with_capacity(ck.len());
+        for (dim, &code) in ck.iter().enumerate() {
+            evaluated_vals.push(
+                st.dictionaries[dim]
+                    .get_value(code)
+                    .cloned()
+                    .unwrap_or(crate::value::Value::Null),
+            );
+        }
+        let canonical_bytes = encode_canonical_class_bytes(&sig_bytes, &evaluated_vals);
+        compute_class_id(&audit_key_bytes, &canonical_bytes)
+    }
+
     pub fn apply_changes(
         &self,
         watermark: &str,
         inserted: Option<&RecordBatch>,
-        _deleted: Option<&RecordBatch>,
-    ) -> Result<(), CoreError> {
+        deleted: Option<&RecordBatch>,
+    ) -> Result<Vec<ErosionEventRecord>, CoreError> {
         let mut st = self.state.write();
+        let is_entity = self.policy.subject_model == SubjectModel::Entity;
+        let num_qis = self.policy.quasi_identifiers.len();
+
         if let Some(batch) = inserted {
             if batch.num_rows() > 0 {
-                let is_entity = self.policy.subject_model == SubjectModel::Entity;
-                let num_qis = self.policy.quasi_identifiers.len();
                 let num_rows = batch.num_rows();
-
                 let mut row_keys = Vec::with_capacity(num_rows);
                 for r in 0..num_rows {
                     let mut ck = ClassKey::with_capacity(num_qis);
@@ -523,9 +553,106 @@ impl EngineCore {
             }
         }
 
+        let mut erosion_records = Vec::new();
+        if let Some(batch) = deleted {
+            if batch.num_rows() > 0 {
+                let num_rows = batch.num_rows();
+                let mut row_keys = Vec::with_capacity(num_rows);
+                for r in 0..num_rows {
+                    let mut ck = ClassKey::with_capacity(num_qis);
+                    for (dim, qi) in self.policy.quasi_identifiers.iter().enumerate() {
+                        let col_idx = batch.schema().index_of(&qi.column).map_err(|_| {
+                            CoreError::schema_mismatch(&qi.column, "missing column in delete batch")
+                        })?;
+                        let raw_vals = crate::ingest::ingest_array_column(
+                            batch.column(col_idx),
+                            qi.qi_type,
+                            &qi.column,
+                        )?;
+                        let val = raw_vals[r].as_ref().map_err(|e| e.clone())?;
+                        let norm = crate::normalize::normalize_value(val, qi.normalize.as_ref())?;
+                        let gen =
+                            crate::generalize::generalize_value(&norm, qi.generalize.as_ref())?;
+                        let code = st.dictionaries[dim].get_or_insert(&gen);
+                        ck.push(code);
+                    }
+                    row_keys.push(ck);
+                }
+
+                if is_entity {
+                    let ek_name = self.policy.entity_key.as_ref().unwrap();
+                    let ek_idx = batch.schema().index_of(ek_name).map_err(|_| {
+                        CoreError::schema_mismatch(ek_name, "missing entity key column")
+                    })?;
+                    let col = batch.column(ek_idx);
+                    for (r, ck) in row_keys.into_iter().enumerate() {
+                        let token = if col.data_type() == &arrow_schema::DataType::Utf8 {
+                            col.as_string::<i32>().value(r)
+                        } else {
+                            ""
+                        };
+                        let ent_id = crate::entity::hash_entity_token(token);
+                        let prev = st.trie.lookup(&ck);
+                        let new_count = st.trie.subtract_entity_encounter(&ck, ent_id, 1);
+                        if prev >= self.policy.k && new_count > 0 && new_count < self.policy.k {
+                            let class_id = self.compute_class_id_for_key(&st, &ck);
+                            let rec = ErosionEventRecord {
+                                class_id,
+                                previous_count: prev,
+                                current_count: new_count,
+                                watermark: watermark.to_string(),
+                                created_at: Utc::now().to_rfc3339(),
+                            };
+                            st.erosion_events.push(rec.clone());
+                            erosion_records.push(rec);
+                        }
+                    }
+                } else {
+                    for ck in row_keys {
+                        let prev = st.trie.lookup(&ck);
+                        let new_count = st.trie.subtract(&ck, 1);
+                        if prev >= self.policy.k && new_count > 0 && new_count < self.policy.k {
+                            let class_id = self.compute_class_id_for_key(&st, &ck);
+                            let rec = ErosionEventRecord {
+                                class_id,
+                                previous_count: prev,
+                                current_count: new_count,
+                                watermark: watermark.to_string(),
+                                created_at: Utc::now().to_rfc3339(),
+                            };
+                            st.erosion_events.push(rec.clone());
+                            erosion_records.push(rec);
+                        }
+                    }
+                }
+            }
+        }
+
         st.watermark = watermark.to_string();
         st.sequence += 1;
+        Ok(erosion_records)
+    }
+
+    pub fn retract(
+        &self,
+        batch: &RecordBatch,
+        watermark: &str,
+    ) -> Result<Vec<ErosionEventRecord>, CoreError> {
+        self.apply_changes(watermark, None, Some(batch))
+    }
+
+    pub fn undo_retract(&self, batch: &RecordBatch) -> Result<(), CoreError> {
+        let wm = self.state.read().watermark.clone();
+        self.apply_changes(&wm, Some(batch), None)?;
         Ok(())
+    }
+
+    pub fn open_erosion_events(&self) -> Vec<ErosionEventRecord> {
+        self.state.read().erosion_events.clone()
+    }
+
+    pub fn clear_erosion_events(&self) {
+        self.state.write().erosion_events.clear();
     }
 
     // -----------------------------------------------------------------
@@ -541,6 +668,7 @@ impl EngineCore {
                 watermark: st.watermark.clone(),
                 sequence: st.sequence,
                 quarantine_index: st.quarantine_index.clone(),
+                erosion_events: st.erosion_events.clone(),
             };
             let body_bytes = bincode::serialize(&body)
                 .map_err(|e| CoreError::InvalidValue(format!("Failed to serialize body: {e}")))?;
@@ -728,6 +856,7 @@ impl EngineCore {
         st.watermark = body.watermark;
         st.sequence = body.sequence;
         st.quarantine_index = body.quarantine_index;
+        st.erosion_events = body.erosion_events;
 
         Ok(header)
     }
@@ -996,6 +1125,45 @@ impl EngineCore {
             st.trie.insert_or_add(&key, delta)?;
         }
         Ok(())
+    }
+
+    pub fn query_class_counts(
+        &self,
+        batch: &RecordBatch,
+    ) -> Result<Vec<(String, u32)>, CoreError> {
+        let ingested = crate::ingest::ingest_record_batch(batch, &self.policy)?;
+        let num_qis = self.policy.quasi_identifiers.len();
+        let st = self.state.read();
+        let mut results = Vec::with_capacity(ingested.num_rows);
+
+        for row_res in ingested.rows {
+            match row_res {
+                Ok(raw_vals) => {
+                    let mut key = SmallVec::with_capacity(num_qis);
+                    let mut all_found = true;
+                    for (dim, qi) in self.policy.quasi_identifiers.iter().enumerate() {
+                        let proc_val = crate::build::process_qi_value(&raw_vals[dim], qi)?;
+                        if let Some(code) = st.dictionaries[dim].get_code(&proc_val) {
+                            key.push(code);
+                        } else {
+                            all_found = false;
+                            break;
+                        }
+                    }
+                    if all_found {
+                        let class_id = self.compute_class_id_for_key(&st, &key);
+                        let count = st.trie.lookup(&key);
+                        results.push((class_id, count));
+                    } else {
+                        results.push((String::new(), 0));
+                    }
+                }
+                Err(_) => {
+                    results.push((String::new(), 0));
+                }
+            }
+        }
+        Ok(results)
     }
 
     pub fn stage1_status(&self) -> HashMap<String, serde_json::Value> {

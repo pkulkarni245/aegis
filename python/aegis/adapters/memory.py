@@ -301,7 +301,7 @@ class MemoryAdapter(StorageAdapter):
         if self._quarantine_table is None or self._quarantine_table.num_rows == 0:
             if self._quarantine_table is not None:
                 return self._quarantine_table
-            return pa.Table.from_batches([])
+            return pa.Table.from_pylist([])
 
         tbl = self._quarantine_table
         mask = None
@@ -410,6 +410,26 @@ class MemoryAdapter(StorageAdapter):
         del_batch = batches[0] if batches else None
         change = ChangeSet(watermark=new_wm, inserted=None, deleted=del_batch, foreign=False)
         self._changes.append(change)
+
+        if self._table is not None and self._table.num_rows > 0:
+            qi_cols = [
+                f.name
+                for f in rows.schema
+                if f.name not in AUDIT_COLUMNS and f.name in self._table.column_names
+            ]
+            to_del_list = [tuple(rows[c][r].as_py() for c in qi_cols) for r in range(rows.num_rows)]
+            keep_indices = []
+            for r in range(self._table.num_rows):
+                k = tuple(self._table[c][r].as_py() for c in qi_cols)
+                if k in to_del_list:
+                    to_del_list.remove(k)
+                else:
+                    keep_indices.append(r)
+
+            if len(keep_indices) < self._table.num_rows:
+                self._table = (
+                    self._table.take(keep_indices) if keep_indices else self._table.slice(0, 0)
+                )
 
         return CommitResult(
             new_watermark=new_wm,

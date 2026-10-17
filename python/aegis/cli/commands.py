@@ -486,11 +486,33 @@ def cmd_quarantine_reevaluate(args: argparse.Namespace) -> tuple[int, dict[str, 
 
 
 def cmd_quarantine_erase(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
-    """Quarantine erasure placeholder (P1 requirement AEG-QUA-008)."""
-    return 0, {
-        "status": "success",
-        "note": "Quarantine retention and erasure is scheduled for P1 (AEG-QUA-008).",
-    }
+    """Quarantine retention and erasure (AEG-QUA-008)."""
+    policy = Policy.load(args.policy)
+    adapter = adapter_from_policy(policy)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+    gate.open()
+    try:
+        if getattr(args, "purge_retention", False):
+            purged = gate.purge_retention()
+            return 0, {
+                "status": "success",
+                "action": "purge_retention",
+                "purged_records": purged,
+            }
+        erased = gate.erase_quarantine(
+            entity_token=getattr(args, "entity", None),
+            batch_id=getattr(args, "batch_id", None),
+        )
+        return 0, {
+            "status": "success",
+            "action": "erase",
+            "erased_records": erased,
+            "entity": getattr(args, "entity", None),
+            "batch_id": getattr(args, "batch_id", None),
+        }
+    finally:
+        gate.close()
 
 
 def cmd_spool_drain(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
@@ -614,3 +636,130 @@ def cmd_stage1_inspect(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         }
     finally:
         adapter.close()
+
+
+def cmd_erosion_list(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """List open erosion events per AEG-DEL-004."""
+    policy = Policy.load(args.policy)
+    adapter = adapter_from_policy(policy)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+    gate.open()
+    try:
+        events = gate.open_erosion_events()
+        events_data = [
+            {
+                "class_id": e.class_id,
+                "previous_count": e.previous_count,
+                "current_count": e.current_count,
+                "watermark": e.watermark,
+                "created_at": e.created_at,
+            }
+            for e in events
+        ]
+        if not events_data:
+            ledger_file = state_dir / "ledger" / f"{policy.table_name}.jsonl"
+            if ledger_file.exists():
+                with open(ledger_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        if not line.strip():
+                            continue
+                        try:
+                            d = json.loads(line)
+                            if d.get("event_type") == "EROSION":
+                                det = d.get("details", {})
+                                cnt = d.get("counts", {})
+                                events_data.append(
+                                    {
+                                        "class_id": str(det.get("class_id", "unknown")),
+                                        "previous_count": int(cnt.get("previous_count", 0)),
+                                        "current_count": int(cnt.get("current_count", 0)),
+                                        "watermark": str(d.get("watermark_after", "")),
+                                        "created_at": str(d.get("timestamp", "")),
+                                    }
+                                )
+                        except Exception:
+                            pass
+
+        return 0, {
+            "status": "success",
+            "open_erosion_count": len(events_data),
+            "events": events_data,
+        }
+    finally:
+        gate.close()
+
+
+def cmd_verify_index(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Recompute class counts from storage and compare with Stage 2 (AEG-ENF-004)."""
+    from aegis.verifier import verify_index
+
+    policy = Policy.load(args.policy)
+    adapter = adapter_from_policy(policy)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+    gate.open()
+    try:
+        report = verify_index(gate)
+        code = 0 if report.valid else 1
+        return code, report.to_dict()
+    finally:
+        gate.close()
+
+
+def cmd_ledger_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Verify cryptographic audit ledger signatures, chain, and anchors (AEG-AUD-005)."""
+    from aegis.ledger.verify import verify_ledger
+
+    ledger_path = Path(args.ledger)
+    public_key_path = Path(args.public_key)
+    anchor_path = Path(args.anchor) if getattr(args, "anchor", None) else None
+
+    report = verify_ledger(ledger_path, public_key_path, anchor_path=anchor_path)
+    code = 0 if report.valid else 1
+    return code, report.to_dict()
+
+
+def cmd_proxy_serve(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Run Iceberg REST catalog proxy (AEG-ADP-021)."""
+    from aegis.proxy.server import IcebergCatalogProxy
+
+    policy = Policy.load(args.policy)
+    adapter = adapter_from_policy(policy)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+    gate.open()
+
+    proxy = IcebergCatalogProxy(
+        gate,
+        upstream_url=getattr(args, "upstream", "mock"),
+        host=getattr(args, "host", "127.0.0.1"),
+        port=int(getattr(args, "port", 8181)),
+    )
+    proxy.start()
+    return 0, {
+        "status": "listening",
+        "host": proxy.host,
+        "port": proxy.port,
+        "upstream": proxy.upstream_url,
+    }
+
+
+def cmd_monitor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Run Mode M5 operational monitoring poll (AEG-MODE-005)."""
+    from aegis.monitor import OperationalMonitor
+
+    policy = Policy.load(args.policy)
+    adapter = adapter_from_policy(policy)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+    gate.open()
+    try:
+        watermark_col = getattr(args, "column", None)
+        if not watermark_col:
+            watermark_col = policy.raw.get("monitor", {}).get("watermark_column", "id")
+        monitor = OperationalMonitor(gate, watermark_column=watermark_col)
+        report = monitor.poll_once()
+        return 0, report.to_dict()
+    finally:
+        gate.close()

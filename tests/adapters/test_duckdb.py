@@ -161,6 +161,7 @@ def test_scenario_s1_duckdb_augmented(tmp_path: Path) -> None:
         assert full_tbl.num_rows == 75
 
         # Check quarantine table
+        assert gate.engine is not None
         q_tbl = adapter.read_quarantined(QuarantineFilter(policy_hash=gate.engine.policy_hash()))
         assert q_tbl.num_rows == 1
         assert q_tbl["_aegis_reason"][0].as_py() == "BELOW_K"
@@ -198,7 +199,7 @@ def test_scenario_s1_duckdb_json_blob(tmp_path: Path) -> None:
         assert res.verdict == BatchVerdict.PARTIAL
         assert res.admitted_count == 20
         assert res.quarantined_count == 1
-
+        assert gate.engine is not None
         q_tbl = adapter.read_quarantined(QuarantineFilter(policy_hash=gate.engine.policy_hash()))
         assert q_tbl.num_rows == 1
         assert "payload_json" in q_tbl.column_names

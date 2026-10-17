@@ -223,7 +223,7 @@ def test_gil_release_during_evaluation_parallel_speedup(tmp_path: Path) -> None:
     parallel_duration = time.perf_counter() - start_parallel
 
     # In a multi-core environment, parallel execution should not be serialized by GIL
-    # Even on low-core VMs, parallel wall time should not exceed 1.8x serial or 50ms scheduling noise
+    # Even on low-core VMs, parallel wall time should not exceed 1.8x serial or 50ms noise
     assert parallel_duration < max(serial_duration * 1.8, 0.05)
     gate.close()
 
@@ -457,6 +457,7 @@ def test_fault_injection_crash_between_commit_and_engine_apply(tmp_path: Path) -
     # Take snapshot
     snap_path = state_dir / "snapshots" / f"{policy.table_name}.aegissnap"
     snap_path.parent.mkdir(parents=True, exist_ok=True)
+    assert gate.engine is not None
     gate.engine.write_snapshot(str(snap_path))
 
     # Batch 2: simulate crash between adapter.commit and engine.apply
@@ -501,6 +502,7 @@ def test_fault_injection_crash_between_commit_and_engine_apply(tmp_path: Path) -
 
     # Verify trie was reconstructed from snapshot + change feed replay:
     # Engine watermark should match storage watermark ("2") and classes count must be 2
+    assert gate_recovered.engine is not None
     assert gate_recovered.engine.watermark() == "2"
     assert int(gate_recovered.engine.metrics().get("aegis_trie_classes", 0)) == 2
 
@@ -511,6 +513,7 @@ def test_fault_injection_crash_between_commit_and_engine_apply(tmp_path: Path) -
     b3 = pa.RecordBatch.from_pylist(rows3, schema=schema)
     res3 = gate_recovered.admit(b3, "b_third")
     assert res3.admitted_count == 1
+    assert adapter.current_table is not None
     assert adapter.current_table.num_rows == 5
 
     gate_recovered.close()
@@ -541,7 +544,7 @@ def test_fault_injection_during_storage_commit_emergency_spool(tmp_path: Path) -
         raise OSError("STORAGE_DISK_I_O_ERROR")
 
     orig_commit = adapter.commit
-    adapter.commit = failing_commit  # type: ignore[assignment]
+    adapter.commit = failing_commit  # type: ignore[method-assign]
 
     # In ENFORCE mode, unexpected storage failure diverts to spool with ENGINE_FAULT (LLR-ORC-001)
     res = gate.admit(batch, "spooled_due_to_storage_fault")
@@ -554,7 +557,7 @@ def test_fault_injection_during_storage_commit_emergency_spool(tmp_path: Path) -
     assert len(spool_files) == 1
 
     # Restore commit and drain the spool
-    adapter.commit = orig_commit  # type: ignore[assignment]
+    adapter.commit = orig_commit  # type: ignore[method-assign]
     drained = gate.drain_spool()
     assert len(drained) == 1
     assert drained[0].admitted_count == 2
@@ -585,13 +588,16 @@ def test_retry_after_timeout_idempotency(tmp_path: Path) -> None:
     # First admission succeeds
     res1 = gate.admit(batch, batch_id)
     assert res1.admitted_count == 2
+    assert adapter.current_table is not None
     assert adapter.current_table.num_rows == 2
 
     # Simulated client retry with same batch_id
     _ = gate.admit(batch, batch_id)
     # Storage table row count unchanged
+    assert adapter.current_table is not None
     assert adapter.current_table.num_rows == 2
     # Engine trie count unchanged
+    assert gate.engine is not None
     assert int(gate.engine.metrics().get("aegis_trie_classes", 0)) == 1
 
     gate.close()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from aegis.entity import hash_entity_token
+from aegis.erosion import ErosionEvent
 from aegis.exceptions import (
     AegisError,
     BatchRejectedError,
@@ -28,8 +29,10 @@ from aegis.exceptions import (
     UnregisteredQuasiIdentifierAlert,
 )
 from aegis.gate import AegisGate
+from aegis.hydrator import Hydrator
 from aegis.identifiers import verify_identifiers
 from aegis.keys import decode_key, load_audit_key, load_spool_key
+from aegis.ledger import AuditLedger, verify_ledger
 from aegis.logging import AegisLogFormatter, configure_logging
 from aegis.metrics import AegisMetricsCollector, register_collector
 from aegis.models import AdmissionResult, BatchVerdict, ReasonCode, RowVerdict
@@ -37,6 +40,7 @@ from aegis.policy import Policy
 from aegis.profiler import ProfileResult, profile
 from aegis.reconciler import Reconciler
 from aegis.snapshotter import Snapshotter
+from aegis.verifier import verify_index
 
 __version__ = "0.1.0"
 __all__ = [
@@ -47,6 +51,11 @@ __all__ = [
     "load_spool_key",
     "load_audit_key",
     "AegisGate",
+    "AuditLedger",
+    "ErosionEvent",
+    "Hydrator",
+    "verify_index",
+    "verify_ledger",
     "Policy",
     "Reconciler",
     "Snapshotter",

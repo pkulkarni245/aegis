@@ -226,7 +226,7 @@ class GateDifferentialStateMachine(RuleBasedStateMachine):
 
 def test_gate_differential_fast() -> None:
     """Differential test run for standard CI / commit verification."""
-    run_state_machine_as_test(
+    run_state_machine_as_test(  # type: ignore[no-untyped-call]
         GateDifferentialStateMachine,
         settings=settings(
             max_examples=25,
@@ -246,7 +246,7 @@ def test_gate_differential_10k() -> None:
     else:
         max_examples = int(os.environ.get("AEGIS_DIFFERENTIAL_EXAMPLES", "1000"))
 
-    run_state_machine_as_test(
+    run_state_machine_as_test(  # type: ignore[no-untyped-call]
         GateDifferentialStateMachine,
         settings=settings(
             max_examples=max_examples,

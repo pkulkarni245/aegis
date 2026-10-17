@@ -269,7 +269,7 @@ def test_scenario_s12_short_circuit_with_fixpoint() -> None:
     ref = ReferenceModel(policy)
 
     # 5 rows total: 4 valid, 1 with null zip (anchor)
-    batch = [
+    batch: list[dict[str, Any]] = [
         {"age": 40, "zip": "90210"},
         {"age": 40, "zip": "90210"},
         {"age": 40, "zip": "90210"},

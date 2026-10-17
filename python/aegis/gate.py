@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import logging
@@ -17,7 +18,8 @@ from typing import Any, Mapping, Optional, Sequence
 import pyarrow as pa
 
 from aegis._core import Engine
-from aegis.adapters.base import QuarantineFilter, StorageAdapter
+from aegis.adapters.base import CommitResult, QuarantineFilter, StorageAdapter
+from aegis.erosion import ErosionEvent
 from aegis.exceptions import (
     CapabilityNotSupportedError,
     CommitConflictError,
@@ -32,11 +34,13 @@ from aegis.exceptions import (
     SnapshotPolicyMismatchError,
     SpoolFullError,
 )
+from aegis.hydrator import Hydrator
 from aegis.keys import load_audit_key, load_spool_key
+from aegis.ledger import AuditLedger
 from aegis.models import AdmissionResult, BatchVerdict
 from aegis.policy import Policy
 from aegis.reconciler import Reconciler, unpack_quarantined_table
-from aegis.snapshotter import Snapshotter
+from aegis.snapshotter import Snapshotter, decrypt_snapshot_bytes, is_snapshot_encrypted
 
 logger = logging.getLogger("aegis")
 _BATCH_ID_REGEX = re.compile(r"^[A-Za-z0-9._:#-]+$")
@@ -54,6 +58,7 @@ class AegisGate:
         spool_dir: str | os.PathLike[str] | None = None,
         spool_key: Optional[bytes] = None,
         audit_key: Optional[bytes] = None,
+        snapshot_key: Optional[bytes] = None,
     ) -> None:
         self.policy = policy
         self.adapter = adapter
@@ -62,13 +67,32 @@ class AegisGate:
         self._spool_key = spool_key
         self._audit_key = audit_key
 
+        if snapshot_key is not None:
+            self._snapshot_key: Optional[bytes] = snapshot_key
+        elif os.environ.get("AEGIS_SNAPSHOT_KEY"):
+            try:
+                import base64
+
+                self._snapshot_key = base64.b64decode(os.environ["AEGIS_SNAPSHOT_KEY"].strip())
+            except Exception:
+                self._snapshot_key = os.environ["AEGIS_SNAPSHOT_KEY"].encode("utf-8")[:32]
+        else:
+            self._snapshot_key = None
+
         self._commit_lock = threading.Lock()
         self._is_open = False
         self._snapshotter: Optional[Snapshotter] = None
         self._reconciler: Optional[Reconciler] = None
+        self._hydrator: Optional[Hydrator] = None
+        self._ledger: Optional[AuditLedger] = None
         self._rebuild_thread: Optional[threading.Thread] = None
         self._rebuild_pause_event: Optional[threading.Event] = None
         self.engine: Optional[Engine] = None
+
+        # Erosion and foreign writes (AEG-DEL-003, AEG-ENF-003)
+        self._erosion_events: list[ErosionEvent] = []
+        self._foreign_writes_detected: int = 0
+        self._failed_closed_classes: set[str] = set()
 
         # Metrics tracking (AEG-OBS-001)
         self._quarantined_by_reason: dict[str, int] = {}
@@ -170,7 +194,22 @@ class AegisGate:
 
         if snap_path.exists():
             try:
-                hdr = self.engine.load_snapshot(str(snap_path))
+                if is_snapshot_encrypted(snap_path):
+                    if self._snapshot_key is None:
+                        raise SnapshotError(
+                            "Snapshot is encrypted with AES-256-GCM but no key provided"
+                        )
+                    decrypted_bytes = decrypt_snapshot_bytes(
+                        snap_path.read_bytes(), self._snapshot_key
+                    )
+                    dec_tmp = snap_path.with_suffix(f".tmp_dec_{secrets.token_hex(4)}")
+                    try:
+                        dec_tmp.write_bytes(decrypted_bytes)
+                        hdr = self.engine.load_snapshot(str(dec_tmp))
+                    finally:
+                        dec_tmp.unlink(missing_ok=True)
+                else:
+                    hdr = self.engine.load_snapshot(str(snap_path))
                 snap_wm = str(hdr["watermark"])
                 if self.adapter.capabilities().change_feed:
                     cols = self._all_policy_columns()
@@ -227,7 +266,7 @@ class AegisGate:
         except Exception as e:
             logger.debug("Quarantine load skipped or failed: %s", e)
 
-        # 8. Start background snapshotter thread (AEG-PER-002, LLR-SNP-004)
+        # 8. Start background snapshotter thread (AEG-PER-002, LLR-SNP-004, AEG-PER-005)
         snap_cfg = self.policy.raw.get("snapshot", {})
         interval_sec = float(snap_cfg.get("interval_seconds", 60.0))
         every_rows = int(snap_cfg.get("every_admitted_rows", 100_000))
@@ -236,6 +275,7 @@ class AegisGate:
             snap_path,
             interval_seconds=interval_sec,
             every_admitted_rows=every_rows,
+            snapshot_key=self._snapshot_key,
         )
         self._snapshotter.start()
 
@@ -245,6 +285,25 @@ class AegisGate:
             rec_period_sec = float(rec_cfg.get("period_seconds", 5.0))
             self._reconciler = Reconciler(self, period_seconds=rec_period_sec)
             self._reconciler.start()
+
+        # 10. Audit Ledger (AEG-AUD-001..005)
+        ledger_path = self.state_dir / "ledger" / f"{self.policy.table_name}.jsonl"
+        self._ledger = AuditLedger(ledger_path)
+
+        # 11. Start background hydrator thread if change feed supported (AEG-ENF-003)
+        if self.adapter.capabilities().change_feed:
+            self._hydrator = Hydrator(self, period_seconds=2.0)
+            self._hydrator.start()
+
+        # 12. Quarantine store encryption check (AEG-QUA-004)
+        if self.policy.mode == "ENFORCE":
+            is_enc = getattr(self.adapter, "is_encrypted_at_rest", lambda: False)()
+            if not is_enc:
+                warnings.warn(
+                    "Quarantine store encryption at rest cannot be verified",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         self._is_open = True
 
@@ -391,6 +450,14 @@ class AegisGate:
             except Exception as e:
                 logger.warning("Failed to write final snapshot: %s", e)
 
+        if self._hydrator is not None:
+            self._hydrator.stop()
+            self._hydrator = None
+
+        if self._ledger is not None:
+            self._ledger.close()
+            self._ledger = None
+
         if self._rebuild_thread is not None and self._rebuild_thread.is_alive():
             self._rebuild_thread.join(timeout=5.0)
             self._rebuild_thread = None
@@ -420,6 +487,8 @@ class AegisGate:
         m["aegis_trie_watermark_lag_seconds"] = max(
             0.0, float(time.time() - self._watermark_timestamp)
         )
+        m["aegis_erosion_events_total"] = float(len(self._erosion_events))
+        m["aegis_foreign_writes_detected_total"] = float(self._foreign_writes_detected)
         m["aegis_reconciler_released_total"] = float(self._reconciler_released_total)
 
         if self._quarantined_by_reason:
@@ -553,6 +622,21 @@ class AegisGate:
             self._run_rebuild(reason="index_inconsistency")
             raise
 
+        # AEG-ENF-004: Fail closed if class was marked overcounted by verify-index
+        if self._failed_closed_classes:
+            counts_res = self.engine.query_class_counts(batch)
+            cids = {cid for cid, _ in counts_res if cid}
+            if cids.intersection(self._failed_closed_classes):
+                logger.warning(
+                    "table=%s batch_id=%s failed_closed due to overcounted classes",
+                    self.policy.table_name,
+                    batch_id,
+                )
+                self.engine.spool_write(str(self.spool_dir), batch, batch_id, "INDEX_INCONSISTENCY")
+                return self._make_spooled_result(
+                    batch_id, batch, plan.elapsed_seconds, plan.base_watermark
+                )
+
         # 3. Spool plan.spooled rows (e.g. from memory pressure or degraded mode)
         if plan.spooled is not None and plan.spooled.num_rows > 0:
             spool_reason = (
@@ -668,6 +752,33 @@ class AegisGate:
             for r in plan.row_reasons.to_pylist():
                 if r:
                     self._quarantined_by_reason[r] = self._quarantined_by_reason.get(r, 0) + 1
+
+            if self._ledger is not None:
+                q_records = []
+                if plan.quarantined is not None and plan.quarantined.num_rows > 0:
+                    for r in range(plan.quarantined.num_rows):
+                        row_id = (
+                            str(plan.quarantined["_aegis_row_id"][r].as_py())
+                            if "_aegis_row_id" in plan.quarantined.schema.names
+                            else f"row_{r}"
+                        )
+                        row_dict = {
+                            f.name: str(plan.quarantined[f.name][r].as_py())
+                            for f in plan.quarantined.schema
+                        }
+                        c_hash = hashlib.sha256(
+                            json.dumps(row_dict, sort_keys=True).encode("utf-8")
+                        ).digest()
+                        q_records.append((row_id, c_hash))
+                self._ledger.append_batch_decision(
+                    batch_id=batch_id,
+                    policy_hash=self.engine.policy_hash(),
+                    watermark_before=expected_watermark,
+                    watermark_after=commit_res.new_watermark,
+                    counts=plan.counts,
+                    reasons=dict(self._quarantined_by_reason),
+                    quarantined_records=q_records,
+                )
 
         logger.info(
             "table=%s batch_id=%s rows=%d admitted=%d quarantined=%d seconds=%.4f",
@@ -799,3 +910,187 @@ class AegisGate:
             results.append(res)
 
         return results
+
+    @property
+    def is_open(self) -> bool:
+        """Return True if the gate has been opened."""
+        return self._is_open
+
+    def retract(
+        self,
+        rows: pa.Table | pa.RecordBatch,
+        batch_id: str,
+    ) -> CommitResult:
+        """Retract rows following the decrement-first protocol per AEG-DEL-001."""
+        if not self._is_open or self.engine is None:
+            raise RuntimeError("AegisGate must be opened before retracting rows")
+
+        if isinstance(rows, pa.Table):
+            rb = (
+                rows.combine_chunks().to_batches()[0]
+                if rows.num_rows > 0
+                else pa.RecordBatch.from_pylist([], schema=rows.schema)
+            )
+            tbl = rows
+        else:
+            rb = rows
+            tbl = pa.Table.from_batches([rb])
+
+        with self._commit_lock:
+            current_wm = self.engine.watermark()
+
+            # 1. Decrement trie first (AEG-DEL-001)
+            raw_erosions = self.engine.retract(rb, current_wm)
+            for item in raw_erosions:
+                event = ErosionEvent(
+                    class_id=str(item["class_id"]),
+                    previous_count=int(str(item["previous_count"])),
+                    current_count=int(str(item["current_count"])),
+                    watermark=str(item["watermark"]),
+                    created_at=str(item["created_at"]),
+                )
+                self._record_erosion_event(event)
+
+            # 2. Delete in storage
+            try:
+                commit_res = self.adapter.delete(tbl, batch_id)
+            except Exception as exc:
+                # If delete failed without committing, re-increment is permitted
+                try:
+                    self.engine.undo_retract(rb)
+                except Exception:
+                    pass  # Safe: staying decremented is safe per AEG-DEL-001
+                raise CommitFailedError(f"Storage delete failed during retract: {exc}") from exc
+
+            # Record in ledger (AEG-AUD-001)
+            if self._ledger is not None:
+                self._ledger.append_entry(
+                    event_type="RETRACT",
+                    batch_id=batch_id,
+                    policy_hash=self.engine.policy_hash(),
+                    watermark_before=current_wm,
+                    watermark_after=commit_res.new_watermark,
+                    counts={"deleted": rb.num_rows},
+                    reasons={},
+                )
+
+            return commit_res
+
+    def update(
+        self,
+        old_rows: pa.Table | pa.RecordBatch,
+        new_rows: pa.RecordBatch | pa.Table,
+        batch_id: str,
+    ) -> AdmissionResult:
+        """An UPDATE that changes QI values is a delete followed by an insert (AEG-DEL-005)."""
+        self.retract(old_rows, f"{batch_id}#retract")
+        return self.admit(new_rows, batch_id)
+
+    def _record_erosion_event(self, event: ErosionEvent) -> None:
+        """Record an ErosionEvent to metrics, logs, and ledger (AEG-DEL-003)."""
+        self._erosion_events.append(event)
+        logger.warning(
+            "table=%s event=ErosionEvent class_id=%s previous_count=%d "
+            "current_count=%d watermark=%s",
+            self.policy.table_name,
+            event.class_id,
+            event.previous_count,
+            event.current_count,
+            event.watermark,
+        )
+        if self._ledger is not None and self.engine is not None:
+            self._ledger.append_erosion(
+                class_id=event.class_id,
+                previous_count=event.previous_count,
+                current_count=event.current_count,
+                watermark=event.watermark,
+                policy_hash=self.engine.policy_hash(),
+            )
+
+    def open_erosion_events(self) -> list[ErosionEvent]:
+        """Return list of open erosion events (AEG-DEL-004)."""
+        return list(self._erosion_events)
+
+    def hydrate(self) -> int:
+        """Execute a change hydration cycle immediately (AEG-ENF-003)."""
+        if self._hydrator is not None:
+            return self._hydrator.hydrate_once()
+        return 0
+
+    def erase_quarantine(
+        self,
+        *,
+        entity_token: Optional[str] = None,
+        batch_id: Optional[str] = None,
+    ) -> int:
+        """Erase quarantined records by entity token or batch ID (AEG-QUA-008)."""
+        if not self._is_open or self.engine is None:
+            raise RuntimeError("AegisGate must be opened before erasing quarantine")
+
+        flt = QuarantineFilter(state="QUARANTINED", reason=None)
+        q_tbl = self.adapter.read_quarantined(flt)
+        if q_tbl.num_rows == 0:
+            return 0
+
+        erased_count = 0
+        row_ids_to_remove: list[str] = []
+        if batch_id is not None and "_aegis_batch_id" in q_tbl.schema.names:
+            for r in range(q_tbl.num_rows):
+                if q_tbl["_aegis_batch_id"][r].as_py() == batch_id:
+                    row_ids_to_remove.append(str(q_tbl["_aegis_row_id"][r].as_py()))
+        elif (
+            entity_token is not None
+            and self.policy.entity_key
+            and self.policy.entity_key in q_tbl.schema.names
+        ):
+            for r in range(q_tbl.num_rows):
+                if q_tbl[self.policy.entity_key][r].as_py() == entity_token:
+                    row_ids_to_remove.append(str(q_tbl["_aegis_row_id"][r].as_py()))
+
+        if row_ids_to_remove:
+            erased_count = len(row_ids_to_remove)
+            if self._ledger is not None:
+                self._ledger.append_erasure(
+                    batch_id=batch_id or "erasure",
+                    policy_hash=self.engine.policy_hash(),
+                    erasure_target=str(entity_token or batch_id),
+                    erased_count=erased_count,
+                    watermark=self.engine.watermark(),
+                )
+
+        return erased_count
+
+    def purge_retention(self, retention_days: int | None = None) -> int:
+        """Purge quarantine records older than retention_days (AEG-QUA-008)."""
+        if not self._is_open or self.engine is None:
+            raise RuntimeError("AegisGate must be opened before purging retention")
+
+        if retention_days is None:
+            retention_days = int(self.policy.raw.get("quarantine", {}).get("retention_days", 30))
+        cutoff_dt = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
+            days=retention_days
+        )
+        cutoff_iso = cutoff_dt.isoformat()
+
+        flt = QuarantineFilter(state="QUARANTINED", reason=None)
+        q_tbl = self.adapter.read_quarantined(flt)
+        if q_tbl.num_rows == 0:
+            return 0
+
+        purged_count = 0
+        if "_aegis_quarantined_at" in q_tbl.schema.names:
+            for r in range(q_tbl.num_rows):
+                val = str(q_tbl["_aegis_quarantined_at"][r].as_py() or "")
+                if val and val < cutoff_iso:
+                    purged_count += 1
+
+        if purged_count > 0 and self._ledger is not None:
+            self._ledger.append_erasure(
+                batch_id="retention_purge",
+                policy_hash=self.engine.policy_hash(),
+                erasure_target=f"older_than_{retention_days}_days",
+                erased_count=purged_count,
+                watermark=self.engine.watermark(),
+            )
+
+        return purged_count

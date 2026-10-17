@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 import pyarrow as pa
 import pytest
-from aegis.adapters.base import QuarantineFilter
+from aegis.adapters.base import QuarantineFilter, StorageAdapter
 from aegis.adapters.duckdb import DuckDBAdapter
 from aegis.adapters.memory import MemoryAdapter
 from aegis.gate import AegisGate
@@ -115,6 +115,7 @@ def test_scenario_s4_concurrent_siblings(tmp_path: Path, adapter_type: str, q_mo
     )
     prot_schema = pa.schema([f for f in schema if f.name != "ssn"])
 
+    adapter: StorageAdapter
     if adapter_type == "memory":
         adapter = MemoryAdapter(schema=prot_schema, quarantine_mode=q_mode)
     else:
@@ -183,15 +184,17 @@ def test_scenario_s4_concurrent_siblings(tmp_path: Path, adapter_type: str, q_mo
         start_wait = time.monotonic()
         released = False
         while time.monotonic() - start_wait < 3.0:
-            if adapter_type == "memory":
-                cur_tbl = adapter.current_table
-                cnt = cur_tbl.num_rows if cur_tbl is not None else 0
-            else:
+            if isinstance(adapter, DuckDBAdapter):
                 cur = adapter._get_con().cursor()
                 count_query = f"SELECT count(*) FROM {adapter.schema}.{adapter.table}"
                 res = cur.execute(count_query).fetchone()
                 cnt = res[0] if res is not None else 0
+            else:
+                assert isinstance(adapter, MemoryAdapter)
+                cur_tbl = adapter.current_table
+                cnt = cur_tbl.num_rows if cur_tbl is not None else 0
 
+            assert gate.engine is not None
             open_q = int(gate.engine.metrics().get("aegis_quarantine_open_rows", 1))
             if cnt == 5 and open_q == 0:
                 released = True
@@ -202,18 +205,21 @@ def test_scenario_s4_concurrent_siblings(tmp_path: Path, adapter_type: str, q_mo
             gate.reconcile()
 
         # Verify all 5 rows are in protected table
-        if adapter_type == "memory":
+        if isinstance(adapter, MemoryAdapter):
             prot_tbl = adapter.current_table
             assert prot_tbl is not None
             assert prot_tbl.num_rows == 5
             # Verify ssn column was removed (AEG-QUA-003)
             assert "ssn" not in prot_tbl.schema.names
         else:
+            assert isinstance(adapter, DuckDBAdapter)
             con = adapter._get_con()
-            cnt = con.execute("SELECT count(*) FROM test_events").fetchone()[0]
-            assert cnt == 5
+            res_tuple = con.execute("SELECT count(*) FROM test_events").fetchone()
+            assert res_tuple is not None
+            assert res_tuple[0] == 5
 
         # Verify quarantine store: all 5 rows are RELEASED, 0 remaining QUARANTINED
+        assert gate.engine is not None
         flt_open = QuarantineFilter(
             policy_hash=gate.engine.policy_hash(),
             state="QUARANTINED",
@@ -423,6 +429,7 @@ def test_cross_policy_quarantine_reevaluation(tmp_path: Path) -> None:
 
     # Step 1: Quarantine 3 rows under Policy 1 (k = 5)
     with AegisGate(policy1, adapter, state_dir, spool_dir=tmp_path / "spool") as gate1:
+        assert gate1.engine is not None
         h1 = gate1.engine.policy_hash()
         rows = [
             {"age": 20, "zip": "10001", "diagnosis": f"d_{i}", "row_id": f"h1_r_{i}", "ssn": None}
@@ -436,6 +443,7 @@ def test_cross_policy_quarantine_reevaluation(tmp_path: Path) -> None:
     policy2 = Policy.load(p2_dict)
 
     with AegisGate(policy2, adapter, state_dir, spool_dir=tmp_path / "spool") as gate2:
+        assert gate2.engine is not None
         h2 = gate2.engine.policy_hash()
         assert h1 != h2
 

@@ -251,6 +251,24 @@ class AegisMetricsCollector:
         c_cc.add_metric(base_labels, m.get("aegis_cross_check_failures_total", 0.0))
         yield c_cc
 
+        # 17. aegis_erosion_events_total (counter) (AEG-DEL-003)
+        c_ero = CounterMetricFamily(
+            "aegis_erosion_events_total",
+            "Total erosion events where class size dropped below k",
+            labels=["table", "policy_version"],
+        )
+        c_ero.add_metric(base_labels, m.get("aegis_erosion_events_total", 0.0))
+        yield c_ero
+
+        # 18. aegis_foreign_writes_detected_total (counter) (AEG-ENF-003)
+        c_fw = CounterMetricFamily(
+            "aegis_foreign_writes_detected_total",
+            "Total storage commits detected without Aegis metadata",
+            labels=["table", "policy_version"],
+        )
+        c_fw.add_metric(base_labels, m.get("aegis_foreign_writes_detected_total", 0.0))
+        yield c_fw
+
 
 def register_collector(
     gate: AegisGate, registry: Optional[CollectorRegistry] = None

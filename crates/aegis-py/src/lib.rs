@@ -493,13 +493,13 @@ impl Engine {
     }
 
     #[pyo3(signature = (watermark, inserted = None, deleted = None))]
-    fn apply_changes(
+    fn apply_changes<'py>(
         &self,
-        py: Python<'_>,
+        py: Python<'py>,
         watermark: &str,
         inserted: Option<&Bound<'_, PyAny>>,
         deleted: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<()> {
+    ) -> PyResult<Bound<'py, pyo3::types::PyList>> {
         let ins_rb = match inserted {
             Some(b) => Some(extract_record_batch(b)?),
             None => None,
@@ -510,8 +510,85 @@ impl Engine {
         };
         let inner = self.inner.clone();
         let wm = watermark.to_string();
-        catch_and_map(py, move || {
+        let erosions = catch_and_map(py, move || {
             py.detach(move || inner.apply_changes(&wm, ins_rb.as_ref(), del_rb.as_ref()))
+        })?;
+        let list = pyo3::types::PyList::empty(py);
+        for rec in erosions {
+            let d = pyo3::types::PyDict::new(py);
+            d.set_item("class_id", rec.class_id)?;
+            d.set_item("previous_count", rec.previous_count)?;
+            d.set_item("current_count", rec.current_count)?;
+            d.set_item("watermark", rec.watermark)?;
+            d.set_item("created_at", rec.created_at)?;
+            list.append(d)?;
+        }
+        Ok(list)
+    }
+
+    #[pyo3(signature = (batch, watermark))]
+    fn retract<'py>(
+        &self,
+        py: Python<'py>,
+        batch: &Bound<'_, PyAny>,
+        watermark: &str,
+    ) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+        let rb = extract_record_batch(batch)?;
+        let inner = self.inner.clone();
+        let wm = watermark.to_string();
+        let erosions = catch_and_map(py, move || {
+            py.detach(move || inner.retract(&rb, &wm))
+        })?;
+        let list = pyo3::types::PyList::empty(py);
+        for rec in erosions {
+            let d = pyo3::types::PyDict::new(py);
+            d.set_item("class_id", rec.class_id)?;
+            d.set_item("previous_count", rec.previous_count)?;
+            d.set_item("current_count", rec.current_count)?;
+            d.set_item("watermark", rec.watermark)?;
+            d.set_item("created_at", rec.created_at)?;
+            list.append(d)?;
+        }
+        Ok(list)
+    }
+
+    #[pyo3(signature = (batch))]
+    fn undo_retract(&self, py: Python<'_>, batch: &Bound<'_, PyAny>) -> PyResult<()> {
+        let rb = extract_record_batch(batch)?;
+        let inner = self.inner.clone();
+        catch_and_map(py, move || {
+            py.detach(move || inner.undo_retract(&rb))
+        })
+    }
+
+    fn open_erosion_events<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyList>> {
+        let inner = self.inner.clone();
+        let erosions = catch_and_map(py, move || {
+            py.detach(move || Ok(inner.open_erosion_events()))
+        })?;
+        let list = pyo3::types::PyList::empty(py);
+        for rec in erosions {
+            let d = pyo3::types::PyDict::new(py);
+            d.set_item("class_id", rec.class_id)?;
+            d.set_item("previous_count", rec.previous_count)?;
+            d.set_item("current_count", rec.current_count)?;
+            d.set_item("watermark", rec.watermark)?;
+            d.set_item("created_at", rec.created_at)?;
+            list.append(d)?;
+        }
+        Ok(list)
+    }
+
+    fn clear_erosion_events(&self, py: Python<'_>) -> PyResult<()> {
+        let inner = self.inner.clone();
+        catch_and_map(py, move || {
+            py.detach(move || {
+                inner.clear_erosion_events();
+                Ok(())
+            })
         })
     }
 
@@ -588,6 +665,18 @@ impl Engine {
         let inner = self.inner.clone();
         catch_and_map(py, move || {
             py.detach(move || inner.morton_sort_indices(&rb))
+        })
+    }
+
+    fn query_class_counts(
+        &self,
+        py: Python<'_>,
+        batch: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<(String, u32)>> {
+        let rb = extract_record_batch(batch)?;
+        let inner = self.inner.clone();
+        catch_and_map(py, move || {
+            py.detach(move || inner.query_class_counts(&rb))
         })
     }
 

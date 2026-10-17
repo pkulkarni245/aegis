@@ -14,6 +14,7 @@ from aegis.adapters.base import (
 from aegis.adapters.delta import DeltaAdapter
 from aegis.adapters.duckdb import DuckDBAdapter
 from aegis.adapters.memory import MemoryAdapter
+from aegis.adapters.oracle import OracleAdapter
 from aegis.adapters.two_phase import TwoPhaseAdapter
 
 __all__ = [
@@ -24,6 +25,7 @@ __all__ = [
     "DuckDBAdapter",
     "EnforcementReport",
     "MemoryAdapter",
+    "OracleAdapter",
     "QuarantineFilter",
     "Stage1Bounds",
     "StorageAdapter",

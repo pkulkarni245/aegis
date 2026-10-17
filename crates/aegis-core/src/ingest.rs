@@ -456,6 +456,26 @@ fn ingest_date_column(
                 }
             }
         }
+        DataType::Int32 => {
+            let arr = array.as_primitive::<Int32Type>();
+            for i in 0..len {
+                res.push(if arr.is_null(i) {
+                    Ok(Value::Null)
+                } else {
+                    Ok(Value::date(arr.value(i)))
+                });
+            }
+        }
+        DataType::Int64 => {
+            let arr = array.as_primitive::<Int64Type>();
+            for i in 0..len {
+                res.push(if arr.is_null(i) {
+                    Ok(Value::Null)
+                } else {
+                    Ok(Value::date(arr.value(i) as i32))
+                });
+            }
+        }
         DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
             let casted = arrow_cast::cast(array, &DataType::Utf8).map_err(|e| {
                 CoreError::schema_mismatch(col_name, format!("Failed to read string column: {e}"))
@@ -475,9 +495,15 @@ fn ingest_date_column(
                                 let days = (date - epoch).num_days() as i32;
                                 res.push(Ok(Value::date(days)));
                             }
-                            Err(_) => res.push(Err(CoreError::InvalidValue(format!(
-                                "Cannot parse '{s}' as YYYY-MM-DD date"
-                            )))),
+                            Err(_) => {
+                                if let Ok(days) = s.parse::<i32>() {
+                                    res.push(Ok(Value::date(days)));
+                                } else {
+                                    res.push(Err(CoreError::InvalidValue(format!(
+                                        "Cannot parse '{s}' as YYYY-MM-DD date"
+                                    ))));
+                                }
+                            }
                         }
                     }
                 }
@@ -521,6 +547,40 @@ fn ingest_timestamp_column(
                         TimeUnit::Nanosecond => raw / 1_000,
                     };
                     res.push(Ok(Value::timestamp(micros)));
+                }
+            }
+        }
+        DataType::Int64 => {
+            let arr = array.as_primitive::<Int64Type>();
+            for i in 0..len {
+                res.push(if arr.is_null(i) {
+                    Ok(Value::Null)
+                } else {
+                    Ok(Value::timestamp(arr.value(i)))
+                });
+            }
+        }
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
+            let casted = arrow_cast::cast(array, &DataType::Utf8).map_err(|e| {
+                CoreError::schema_mismatch(col_name, format!("Failed to read string column: {e}"))
+            })?;
+            let str_arr = casted.as_string::<i32>();
+            for i in 0..len {
+                if str_arr.is_null(i) {
+                    res.push(Ok(Value::Null));
+                } else {
+                    let s = str_arr.value(i).trim();
+                    if s.is_empty() {
+                        res.push(Ok(Value::Null));
+                    } else if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+                        res.push(Ok(Value::timestamp(dt.timestamp_micros())));
+                    } else if let Ok(micros) = s.parse::<i64>() {
+                        res.push(Ok(Value::timestamp(micros)));
+                    } else {
+                        res.push(Err(CoreError::InvalidValue(format!(
+                            "Cannot parse '{s}' as timestamp"
+                        ))));
+                    }
                 }
             }
         }

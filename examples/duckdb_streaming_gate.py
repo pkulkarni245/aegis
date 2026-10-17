@@ -189,6 +189,7 @@ def run_streaming_example() -> int:
                 res = cur.execute(
                     f"SELECT count(*) FROM {adapter.schema}.{adapter.table}"
                 ).fetchone()
+                assert gate.engine is not None
                 open_q = int(gate.engine.metrics().get("aegis_quarantine_open_rows", 1))
                 if res and res[0] == 6 and open_q == 0:
                     released = True
@@ -202,15 +203,18 @@ def run_streaming_example() -> int:
 
         # 4. Verify storage invariants in DuckDB directly
         con = duckdb.connect(db_path)
-        protected_rows = con.execute("SELECT count(*) FROM clinical_encounters").fetchone()[0]
-        active_quarantine = con.execute(
+        r1 = con.execute("SELECT count(*) FROM clinical_encounters").fetchone()
+        protected_rows = r1[0] if r1 else 0
+        r2 = con.execute(
             "SELECT count(*) FROM aegis_quarantine.clinical_encounters_quarantine "
             "WHERE _aegis_state = 'QUARANTINED'"
-        ).fetchone()[0]
-        released_quarantine = con.execute(
+        ).fetchone()
+        active_quarantine = r2[0] if r2 else 0
+        r3 = con.execute(
             "SELECT count(*) FROM aegis_quarantine.clinical_encounters_quarantine "
             "WHERE _aegis_state = 'RELEASED'"
-        ).fetchone()[0]
+        ).fetchone()
+        released_quarantine = r3[0] if r3 else 0
         class_distribution = con.execute(
             "SELECT age, zipcode, count(*) as count "
             "FROM clinical_encounters GROUP BY age, zipcode ORDER BY age"

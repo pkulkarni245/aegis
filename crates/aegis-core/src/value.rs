@@ -192,8 +192,26 @@ impl fmt::Display for Value {
                 let div = 10f64.powi(*scale as i32);
                 write!(f, "{}", *val as f64 / div)
             }
-            Value::Date(d) => write!(f, "{d}"),
-            Value::Timestamp(ts) => write!(f, "{ts}"),
+            Value::Date(d) => {
+                if let Some(date) = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+                    .and_then(|epoch| epoch.checked_add_signed(chrono::Duration::days(*d as i64)))
+                {
+                    write!(f, "{}", date.format("%Y-%m-%d"))
+                } else {
+                    write!(f, "{d}")
+                }
+            }
+            Value::Timestamp(ts) => {
+                let secs = ts.div_euclid(1_000_000);
+                let subsec_micros = ts.rem_euclid(1_000_000);
+                if let Some(dt) =
+                    chrono::DateTime::from_timestamp(secs, (subsec_micros * 1000) as u32)
+                {
+                    write!(f, "{}", dt.to_rfc3339())
+                } else {
+                    write!(f, "{ts}")
+                }
+            }
             Value::Str(s) => write!(f, "{s}"),
         }
     }

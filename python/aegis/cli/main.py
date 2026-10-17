@@ -10,10 +10,14 @@ from typing import Any, Callable
 from aegis.cli.commands import (
     cmd_audit,
     cmd_benchmark,
+    cmd_erosion_list,
     cmd_init,
     cmd_inspect,
+    cmd_ledger_verify,
+    cmd_monitor,
     cmd_policy_validate,
     cmd_profile,
+    cmd_proxy_serve,
     cmd_quarantine_drain,
     cmd_quarantine_erase,
     cmd_quarantine_reevaluate,
@@ -21,6 +25,7 @@ from aegis.cli.commands import (
     cmd_snapshot_inspect,
     cmd_spool_drain,
     cmd_stage1_inspect,
+    cmd_verify_index,
 )
 from aegis.cli.utils import setup_logging
 from aegis.exceptions import PolicyValidationError
@@ -198,9 +203,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_q_erase = q_sub.add_parser(
         "erase",
         parents=[parent],
-        help="Quarantine retention and erasure (P1 requirement)",
+        help="Quarantine retention and erasure (AEG-QUA-008)",
     )
     p_q_erase.add_argument("--policy", required=True, help="Path to Aegis policy file")
+    p_q_erase.add_argument("--state-dir", default="./state", help="Directory containing gate state")
+    p_q_erase.add_argument("--entity", default=None, help="Entity token to erase")
+    p_q_erase.add_argument("--batch-id", default=None, help="Batch ID to erase")
+    p_q_erase.add_argument(
+        "--purge-retention",
+        action="store_true",
+        help="Purge quarantine rows older than policy retention_days",
+    )
     p_q_erase.set_defaults(func=cmd_quarantine_erase)
 
     # 9. spool drain
@@ -250,6 +263,94 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_stage1_inspect.add_argument("--policy", required=True, help="Path to Aegis policy file")
     p_stage1_inspect.set_defaults(func=cmd_stage1_inspect)
+
+    # 12. erosion list (AEG-DEL-004)
+    p_erosion = subparsers.add_parser(
+        "erosion",
+        parents=[parent],
+        help="Erosion monitoring and management",
+    )
+    erosion_sub = p_erosion.add_subparsers(dest="erosion_command", help="Erosion subcommands")
+    p_erosion_list = erosion_sub.add_parser(
+        "list",
+        parents=[parent],
+        help="List open erosion events where class size dropped below k",
+    )
+    p_erosion_list.add_argument("--policy", required=True, help="Path to Aegis policy file")
+    p_erosion_list.add_argument(
+        "--state-dir", default="./state", help="Directory containing gate state"
+    )
+    p_erosion_list.set_defaults(func=cmd_erosion_list)
+
+    # 13. verify-index (AEG-ENF-004)
+    p_vi = subparsers.add_parser(
+        "verify-index",
+        parents=[parent],
+        help="Recompute class counts from storage and compare with Stage 2",
+    )
+    p_vi.add_argument("--policy", required=True, help="Path to Aegis policy file")
+    p_vi.add_argument("--state-dir", default="./state", help="Directory containing gate state")
+    p_vi.set_defaults(func=cmd_verify_index)
+
+    # 14. ledger verify (AEG-AUD-004, AEG-AUD-005)
+    p_ledger = subparsers.add_parser(
+        "ledger",
+        parents=[parent],
+        help="Cryptographic audit ledger commands",
+    )
+    ledger_sub = p_ledger.add_subparsers(dest="ledger_command", help="Ledger subcommands")
+    p_ledger_verify = ledger_sub.add_parser(
+        "verify",
+        parents=[parent],
+        help="Verify cryptographic audit ledger signatures, chain, and anchors",
+    )
+    p_ledger_verify.add_argument("--ledger", required=True, help="Path to audit ledger file")
+    p_ledger_verify.add_argument(
+        "--public-key", required=True, help="Path to Ed25519 public key file"
+    )
+    p_ledger_verify.add_argument(
+        "--anchor", default=None, help="Optional path to external anchor file"
+    )
+    p_ledger_verify.set_defaults(func=cmd_ledger_verify)
+
+    # 15. proxy serve (AEG-ADP-021, AEG-ADP-022)
+    p_proxy = subparsers.add_parser(
+        "proxy",
+        parents=[parent],
+        help="Iceberg REST catalog proxy commands",
+    )
+    proxy_sub = p_proxy.add_subparsers(dest="proxy_command", help="Proxy subcommands")
+    p_proxy_serve = proxy_sub.add_parser(
+        "serve",
+        parents=[parent],
+        help="Start Iceberg REST catalog proxy",
+    )
+    p_proxy_serve.add_argument("--policy", required=True, help="Path to Aegis policy file")
+    p_proxy_serve.add_argument(
+        "--state-dir", default="./state", help="Directory containing gate state"
+    )
+    p_proxy_serve.add_argument(
+        "--upstream", default="mock", help="Upstream catalog URL (or 'mock')"
+    )
+    p_proxy_serve.add_argument("--host", default="127.0.0.1", help="Host interface to bind")
+    p_proxy_serve.add_argument("--port", type=int, default=8181, help="Port to listen on")
+    p_proxy_serve.set_defaults(func=cmd_proxy_serve)
+
+    # 16. monitor (AEG-MODE-005)
+    p_monitor = subparsers.add_parser(
+        "monitor",
+        parents=[parent],
+        help="Operational monitoring (Mode M5)",
+    )
+    p_monitor.add_argument("--policy", required=True, help="Path to Aegis policy file")
+    p_monitor.add_argument("--state-dir", default="./state", help="Directory containing gate state")
+    p_monitor.add_argument(
+        "--column", default=None, help="Watermark column name in monitored database"
+    )
+    p_monitor.add_argument(
+        "--once", action="store_true", default=True, help="Run single poll cycle and report"
+    )
+    p_monitor.set_defaults(func=cmd_monitor)
 
     return parser
 
