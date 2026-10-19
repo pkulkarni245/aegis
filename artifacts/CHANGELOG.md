@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-19
+
+### Added
+- **Delta Lake Adapter (Task T30)**: `DeltaAdapter` (`aegis.adapters.delta`) with ACID transaction guarantees, change data feed hydration, and partition pruning.
+- **Change Feed Hydrator (Task T31)**: `Hydrator` (`aegis.hydrator`) streaming asynchronous Delta and storage change feeds into `AegisGate`.
+- **Retractions and Erosion Monitoring (Task T32)**: `retract()` and `undo_retract()` operations, real-time class erosion detection, and `aegis_erosion_events_total` Prometheus alerting (`aegis.erosion`).
+- **Storage and Index Verification (Task T33)**: `aegis verify-index` CLI subcommand and verification engine (`aegis.verifier`) ensuring bit-for-bit equivalence between storage and SpatialTrie.
+- **Cryptographic Audit Ledger (Task T34)**: Append-only HMAC-SHA256 audit ledger (`aegis.ledger`) recording all gate decisions, policy digests, and commit watermarks (`aegis ledger verify`).
+- **At-Rest AES-256-GCM Encryption (Task T35)**: Cryptographic protection for snapshots (`.aegissnap`) and quarantine stores using `AEGIS_AUDIT_KEY` and `AEGIS_SPOOL_KEY`.
+- **Iceberg REST Catalog Proxy (Task T36)**: Real-time proxy server (`aegis proxy serve`, `aegis.proxy`) intercepting `CommitTableRequest`, evaluating Parquet data files against privacy invariants, and rejecting sub-$k$ commits with HTTP 400.
+- **Oracle Thin Adapter & Mode M5 Monitor (Task T37)**: `OracleAdapter` (`aegis.adapters.oracle`) and Mode M5 operational monitor (`aegis monitor`, `aegis.monitor`) for non-invasive shadow risk profiling.
+- **Soak Test Suite (Task T38)**: Long-run stability runner (`benchmarks/soak_test.py`, `tests/test_soak.py`) testing continuous ingestion, process restarts, fault injection, and RSS heap growth.
+- **Mode M4 C ABI Library (Task T40)**: `aegis-c` crate, C headers (`include/aegis.h`), shared/static libraries (`libaegis.so`, `libaegis.a`), and C ABI test harness (`tests/test_c_abi.c`).
+- **Oracle Callout Spike Report**: Feasibility assessment of Oracle 19c extproc and 21c/23c MLE integration paths (`docs/m4-oracle-callout-spike.md`).
+- **Distributed PySpark Helper (Task T41)**: Driver-side partition accumulator and merge helper for distributed Spark engines (`aegis.distributed.spark`).
+- **Advanced Adversary Mitigations (Task T42)**: Provenance diversity (`AEG-ADV-003`), burst detection (`AEG-ADV-004`), reconciler enforcement (`AEG-ADV-005`), and network response-time floors (`AEG-ADV-006`).
+- **Coalescing Window ADR (Task T43)**: Decision record selecting durable spooling over in-memory windows (`docs/adr/0003-coalescing-window-evaluation.md`).
+- **Datacenter Benchmark and Soak Validation**: 16-vCPU AMD EPYC 7B13 performance verification yielding 5.78M rows/s multi-threaded throughput, 0.104s NYC TLC build time, 1.65 ms p99 latency, and a 5,000,000-row soak run with 0% memory leaks (`docs/soak-test-report.md`, `docs/benchmark-comparison.md`).
+- **Containerization and Microservice Orchestration**: Multi-stage `Dockerfile`, `docker-compose.yml`, sample policy, and continuous daemon modes for `aegis quarantine drain` and `aegis monitor`.
+
 ## [0.1.0] - 2026-10-16
 
 ### Added

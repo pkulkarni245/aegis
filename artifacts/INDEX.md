@@ -6,8 +6,8 @@ This directory (`/home/pavan/aegis/artifacts/`) contains the centrally collected
 
 | File | Source Repository Path | Description | SHA-256 Checksum |
 | :--- | :--- | :--- | :--- |
-| `README.md` | `README.md` | Core project summary, architectural overview, quick start guide, SDK usage, and verification commands. | `ddf400f18256f99251110c744aa48a19d7d7fc964dad69fe4690de0f41fd5b1e` |
-| `CHANGELOG.md` | `CHANGELOG.md` | Version history documenting tasks T00 through T25 for release `v0.1.0`. | `8f8084bda7428897a95a67dcb25865fbca1cf02fe1035ca405d205ef21fbaddb` |
+| `README.md` | `README.md` | Core project summary, architectural overview, quick start guide, container deployment, SDK usage, and verification commands. | `45783abcb93a936614af2f7bc5d32a2d111b1a878b1663858610d1ee61cdc866` |
+| `CHANGELOG.md` | `CHANGELOG.md` | Version history documenting releases `v0.1.0` and `v0.2.0` (Tasks T00 through T43). | `610fc3810bd175a05b419c86e2077f5ac699ec42ffcad356ec1d39e56eb790c1` |
 | `architecture.md` | `docs/architecture.md` | System architecture, dual-index design, normative write path (Steps A-I), reconciler, snapshotter, and spooler. | `03008d57062b4d0ee31477ce7682569fd19cbacd7b1cac243542a6782bb85576` |
 | `threat-model.md` | `docs/threat-model.md` | Assets, adversaries (ADV-1..5), preconditions (PC-1..7), correctness invariants (I1..4), and known limits. | `98bb32a3e27d99098665945046d384dc1aff68df16c090eefd052c1228bcc441` |
 | `operations.md` | `docs/operations.md` | Mandatory Caller Contract, key management (spool/audit), encrypted spool format, CLI playbooks, and alerts. | `31c638be00d11c0d1bae3fe7206cd1a003949d51cf0083003d7076d27c8c6a04` |
@@ -22,3 +22,5 @@ This directory (`/home/pavan/aegis/artifacts/`) contains the centrally collected
 | `soak_test_server.json` | `benchmarks/reports/soak_test_server.json` | Machine-readable telemetry and verification metrics from the 50,000-iteration server soak test. | `e99e3c5c25408799a5257f292873c6cbcf8c32ad2a5b5fafb140b86cd6fedb0d` |
 | `run_protocol.py` | `benchmarks/run_protocol.py` | Standalone benchmark protocol runner (AEG-PERF-001..007, AEG-MEM-001..002). | `32c9128742e5141dc5af0c6cacd84e793e8b4db8d8caa87375a01098519d795d` |
 | `duckdb_streaming_gate.py` | `examples/duckdb_streaming_gate.py` | End-to-end streaming ingestion, quarantine, background reconciliation, and DuckDB storage verification. | `ae0f3d0c9b64460abbce29aecab0b80e0f101b5f50a7be5b1328884c1b5c05b1` |
+| `docker-compose.yml` | `docker-compose.yml` | Microservice stack orchestration for Iceberg proxy, M5 monitor, Prometheus, and reconciler. | `8dde41e89f916bc7bf814fe8c85689e3af2899c21512b84495f9c823cd24a30b` |
+| `production_services_demo.py` | `examples/production_services_demo.py` | End-to-end automated demonstration of Iceberg REST proxy, Prometheus metrics scraping, and M5 monitor. | `619095183054f0b91c8a107e14e3d08a97d8bb27a89c6898d5763d0fdf7866e0` |

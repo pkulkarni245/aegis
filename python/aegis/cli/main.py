@@ -182,6 +182,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_q_drain.add_argument("--policy", required=True, help="Path to Aegis policy file")
     p_q_drain.add_argument("--state-dir", default="./state", help="Directory for state and indices")
+    p_q_drain.add_argument(
+        "--continuous", action="store_true", help="Run continuous background reconciliation"
+    )
+    p_q_drain.add_argument(
+        "--interval",
+        type=float,
+        default=10.0,
+        help="Reconciliation polling interval in seconds",
+    )
     p_q_drain.set_defaults(func=cmd_quarantine_drain)
 
     p_q_reeval = q_sub.add_parser(
@@ -349,6 +358,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_monitor.add_argument(
         "--once", action="store_true", default=True, help="Run single poll cycle and report"
+    )
+    p_monitor.add_argument(
+        "--continuous", action="store_true", help="Run continuous background monitoring loop"
+    )
+    p_monitor.add_argument(
+        "--interval",
+        type=float,
+        default=10.0,
+        help="Monitoring polling interval in seconds",
+    )
+    p_monitor.add_argument(
+        "--export-metrics-port",
+        type=int,
+        default=None,
+        help="Port to export Prometheus metrics on HTTP",
     )
     p_monitor.set_defaults(func=cmd_monitor)
 

@@ -1,0 +1,108 @@
+version: "3.8"
+
+services:
+  # 1. Aegis Iceberg REST Catalog Proxy Service
+  aegis-proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegis-proxy
+    command:
+      - "proxy"
+      - "serve"
+      - "--policy"
+      - "/etc/aegis/policy.json"
+      - "--state-dir"
+      - "/var/lib/aegis/state"
+      - "--upstream"
+      - "http://iceberg-upstream:8181"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8181"
+    ports:
+      - "8181:8181"
+    volumes:
+      - ./docker/policy.json:/etc/aegis/policy.json:ro
+      - aegis-data:/var/lib/aegis/state
+    environment:
+      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
+      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+    depends_on:
+      - iceberg-upstream
+    restart: unless-stopped
+
+  # 2. Mode M5 Operational Monitor Daemon with Live Prometheus Metrics
+  aegis-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegis-monitor
+    command:
+      - "monitor"
+      - "--policy"
+      - "/etc/aegis/policy.json"
+      - "--state-dir"
+      - "/var/lib/aegis/state"
+      - "--continuous"
+      - "--interval"
+      - "5"
+      - "--export-metrics-port"
+      - "9102"
+    ports:
+      - "9102:9102"
+    volumes:
+      - ./docker/policy.json:/etc/aegis/policy.json:ro
+      - aegis-data:/var/lib/aegis/state
+    environment:
+      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
+      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+    restart: unless-stopped
+
+  # 3. Background Quarantine Reconciler Daemon
+  aegis-reconciler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aegis-reconciler
+    command:
+      - "quarantine"
+      - "drain"
+      - "--policy"
+      - "/etc/aegis/policy.json"
+      - "--state-dir"
+      - "/var/lib/aegis/state"
+      - "--continuous"
+      - "--interval"
+      - "10"
+    volumes:
+      - ./docker/policy.json:/etc/aegis/policy.json:ro
+      - aegis-data:/var/lib/aegis/state
+    environment:
+      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
+      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+    restart: unless-stopped
+
+  # 4. Mock Upstream REST Catalog Server
+  iceberg-upstream:
+    image: python:3.11-slim-bookworm
+    container_name: iceberg-upstream
+    command: python -m http.server 8181
+    ports:
+      - "8182:8181"
+    restart: unless-stopped
+
+  # 5. Prometheus Scraper Dashboard Exporter
+  prometheus:
+    image: prom/prometheus:v2.45.0
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - aegis-monitor
+    restart: unless-stopped
+
+volumes:
+  aegis-data:

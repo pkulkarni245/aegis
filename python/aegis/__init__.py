@@ -42,7 +42,7 @@ from aegis.reconciler import Reconciler
 from aegis.snapshotter import Snapshotter
 from aegis.verifier import verify_index
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "__version__",
     "hash_entity_token",

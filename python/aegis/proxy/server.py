@@ -76,14 +76,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                             "reason": reason,
                         }
                     }
-                    resp_bytes = json.dumps(error_resp).encode("utf-8")
-                    self.send_response(400)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(resp_bytes)))
-                    self.end_headers()
-                    self.wfile.write(resp_bytes)
-
-                    # AEG-ADP-022: Delete rejected candidate data files
+                    # AEG-ADP-022: Delete rejected candidate data files before response
                     for file_path in quarantined_files:
                         try:
                             p = Path(file_path)
@@ -96,6 +89,14 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                                 file_path,
                                 del_err,
                             )
+
+                    # AEG-ADP-021: Return HTTP 400 with structured body (never 409!)
+                    resp_bytes = json.dumps(error_resp).encode("utf-8")
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp_bytes)))
+                    self.end_headers()
+                    self.wfile.write(resp_bytes)
                     return
             except Exception as exc:
                 logger.error("Error evaluating Iceberg commit: %s", exc)
@@ -193,6 +194,10 @@ class IcebergProxyServer(HTTPServer):
             elif "data_files" in u:
                 for f in u["data_files"]:
                     added_files.append(str(f))
+
+        if "staged_data_files" in commit_data:
+            for f in commit_data["staged_data_files"]:
+                added_files.append(str(f))
 
         if not added_files:
             return False, "", []

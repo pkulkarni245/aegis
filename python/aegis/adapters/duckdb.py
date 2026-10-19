@@ -693,3 +693,20 @@ class DuckDBAdapter(StorageAdapter):
             except Exception:
                 pass
         return {}
+
+    def read_new_rows(self, since_value: object, column: str) -> pa.Table:
+        """Read newly arrived rows where column > since_value for Mode M5 (AEG-MODE-005)."""
+        con = self._get_con()
+        tbl_exists = self._table_exists(con, self.schema, self.table)
+        if not tbl_exists:
+            return pa.Table.from_batches([], schema=self.initial_schema or pa.schema([]))
+
+        safe_table = f'"{self.schema}"."{self.table}"'
+        safe_col = f'"{column}"'
+        if since_value is None or since_value == 0:
+            query = f"SELECT * FROM {safe_table}"
+            reader = con.execute(query).arrow()
+        else:
+            query = f"SELECT * FROM {safe_table} WHERE {safe_col} > ?"
+            reader = con.execute(query, [since_value]).arrow()
+        return reader.read_all()

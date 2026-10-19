@@ -5,7 +5,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import signal
 import sys
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -451,12 +453,39 @@ def cmd_quarantine_drain(args: argparse.Namespace) -> tuple[int, dict[str, Any]]
     gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
     gate.open()
     try:
-        results = gate.reconcile()
-        released_rows = sum(r.admitted_count for r in results)
-        return 0, {
-            "released_classes": len(results),
-            "released_rows": released_rows,
-        }
+        continuous = getattr(args, "continuous", False)
+        interval = float(getattr(args, "interval", 10.0) or 10.0)
+        if continuous:
+            shutdown = threading.Event()
+
+            def _handle_signal(signum: int, frame: Any) -> None:
+                shutdown.set()
+
+            old_sigint = signal.signal(signal.SIGINT, _handle_signal)
+            old_sigterm = signal.signal(signal.SIGTERM, _handle_signal)
+            total_classes = 0
+            total_rows = 0
+            try:
+                while not shutdown.is_set():
+                    results = gate.reconcile()
+                    released_rows = sum(r.admitted_count for r in results)
+                    total_classes += len(results)
+                    total_rows += released_rows
+                    shutdown.wait(interval)
+            finally:
+                signal.signal(signal.SIGINT, old_sigint)
+                signal.signal(signal.SIGTERM, old_sigterm)
+            return 0, {
+                "released_classes": total_classes,
+                "released_rows": total_rows,
+            }
+        else:
+            results = gate.reconcile()
+            released_rows = sum(r.admitted_count for r in results)
+            return 0, {
+                "released_classes": len(results),
+                "released_rows": released_rows,
+            }
     finally:
         gate.close()
 
@@ -747,6 +776,9 @@ def cmd_proxy_serve(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 def cmd_monitor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     """Run Mode M5 operational monitoring poll (AEG-MODE-005)."""
+    from prometheus_client import start_http_server
+
+    from aegis.metrics import register_collector
     from aegis.monitor import OperationalMonitor
 
     policy = Policy.load(args.policy)
@@ -755,11 +787,38 @@ def cmd_monitor(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
     gate.open()
     try:
+        export_port = getattr(args, "export_metrics_port", None)
+        if export_port:
+            register_collector(gate)
+            start_http_server(int(export_port))
+
         watermark_col = getattr(args, "column", None)
         if not watermark_col:
             watermark_col = policy.raw.get("monitor", {}).get("watermark_column", "id")
         monitor = OperationalMonitor(gate, watermark_column=watermark_col)
-        report = monitor.poll_once()
-        return 0, report.to_dict()
+
+        continuous = getattr(args, "continuous", False)
+        interval = float(getattr(args, "interval", 10.0) or 10.0)
+        if continuous:
+            shutdown = threading.Event()
+
+            def _handle_signal(signum: int, frame: Any) -> None:
+                shutdown.set()
+
+            old_sigint = signal.signal(signal.SIGINT, _handle_signal)
+            old_sigterm = signal.signal(signal.SIGTERM, _handle_signal)
+            last_report: dict[str, Any] = {}
+            try:
+                while not shutdown.is_set():
+                    rep = monitor.poll_once()
+                    last_report = rep.to_dict()
+                    shutdown.wait(interval)
+            finally:
+                signal.signal(signal.SIGINT, old_sigint)
+                signal.signal(signal.SIGTERM, old_sigterm)
+            return 0, last_report
+        else:
+            report = monitor.poll_once()
+            return 0, report.to_dict()
     finally:
         gate.close()

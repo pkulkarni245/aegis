@@ -442,3 +442,19 @@ class MemoryAdapter(StorageAdapter):
     def check_enforcement(self) -> EnforcementReport:
         # permission_check is False on MemoryAdapter per Section 10.2
         raise CapabilityNotSupportedError("permission_check capability is not supported")
+
+    def read_new_rows(self, since_value: object, column: str) -> pa.Table:
+        """Read newly arrived rows where column > since_value for Mode M5 (AEG-MODE-005)."""
+        if self._table is None or self._table.num_rows == 0:
+            return pa.Table.from_batches([], schema=self._schema)
+        if column not in self._table.schema.names:
+            return self._table
+
+        if since_value is None or since_value == 0:
+            return self._table
+
+        col_vals = self._table[column].to_pylist()
+        keep = [i for i, v in enumerate(col_vals) if v is not None and v > since_value]
+        if not keep:
+            return self._table.slice(0, 0)
+        return self._table.take(keep)

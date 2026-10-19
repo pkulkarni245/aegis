@@ -152,6 +152,23 @@ mypy --strict python/aegis
 pytest tests/
 ```
 
+## Production Services & Containerized Deployment
+
+Aegis provides a containerized microservice stack ([`docker-compose.yml`](docker-compose.yml)) demonstrating:
+1. **Iceberg REST Catalog Proxy Gateway** (`aegis proxy serve` on port `8181`): Evaluates table commit manifests and incoming Parquet data files inline, blocking sub-$k$ commits with HTTP 400.
+2. **Mode M5 Operational Monitoring & Prometheus Exporter** (`aegis monitor` on port `9102`): Non-invasive shadow-mode profiling emitting real-time Prometheus telemetry.
+3. **Continuous Background Quarantine Reconciler** (`aegis quarantine drain`): Periodically releases quarantined records as sibling arrivals satisfy $k$-anonymity.
+
+To launch the stack:
+```bash
+docker-compose up -d
+```
+
+To run the automated end-to-end services demonstration:
+```bash
+python examples/production_services_demo.py
+```
+
 ---
 
 ## License

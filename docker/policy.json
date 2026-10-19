@@ -1,0 +1,53 @@
+{
+  "policy_version": "1.0.0",
+  "status": "approved",
+  "mode": "SHADOW",
+  "integration_mode": "ICEBERG_PROXY",
+  "table": {
+    "name": "patients",
+    "adapter": "duckdb",
+    "database": "/var/lib/aegis/state/hospital.duckdb"
+  },
+  "enforcement": {
+    "approved_by": "data_officer@hospital.org",
+    "approved_at": "2026-10-15T00:00:00Z",
+    "strict_enforcement": true
+  },
+  "k": 3,
+  "subject_model": "EVENT",
+  "identifiers": [
+    {
+      "column": "patient_token",
+      "form": "KEYED_TOKEN"
+    }
+  ],
+  "operational_columns": [],
+  "sensitive_columns": [
+    "condition"
+  ],
+  "quasi_identifiers": [
+    {
+      "column": "age",
+      "type": "integer",
+      "generalize": {
+        "bin_width": 10
+      }
+    },
+    {
+      "column": "zipcode",
+      "type": "string",
+      "generalize": {
+        "prefix": 3
+      }
+    }
+  ],
+  "event_attestation": {
+    "attested_by": "data_steward",
+    "attested_at": "2026-10-15T00:00:00Z",
+    "reason": "Production deployment container stack"
+  },
+  "monitor": {
+    "watermark_column": "age",
+    "poll_seconds": 5.0
+  }
+}

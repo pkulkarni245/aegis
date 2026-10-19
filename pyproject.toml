@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "aegis"
-version = "0.1.0"
+version = "0.2.0"
 description = "Aegis: Real-time k-anonymity gate preventing privacy drift"
 readme = "README.md"
 license = { text = "MIT" }
@@ -17,6 +17,7 @@ dependencies = [
     "prometheus_client",
     "cryptography>=42.0",
     "deltalake>=0.17",
+    "numpy>=1.24",
 ]
 
 [project.scripts]
