@@ -1,0 +1,40 @@
+/home/pavan/aegis/benchmarks/soak_test.py:134: UserWarning: Spool directory '/tmp/soak_duckdb_run/spool' is on an ephemeral filesystem or under /tmp
+  g.open()
+/home/pavan/aegis/benchmarks/soak_test.py:134: UserWarning: Quarantine store encryption at rest cannot be verified
+  g.open()
+[2026-10-19 15:29:48] iter=0 admitted=100 restarts=0 faults=0 rss_kb=258256 growth=0.00% rate=100000 rows/s
+[2026-10-19 15:30:12] iter=2500 admitted=250100 restarts=10 faults=25 rss_kb=276988 growth=0.65% rate=10686 rows/s
+[2026-10-19 15:30:36] iter=5000 admitted=500100 restarts=20 faults=50 rss_kb=306208 growth=11.26% rate=10461 rows/s
+[2026-10-19 15:31:01] iter=7500 admitted=750100 restarts=30 faults=75 rss_kb=309100 growth=12.31% rate=10365 rows/s
+[2026-10-19 15:31:26] iter=10000 admitted=1000100 restarts=40 faults=100 rss_kb=326032 growth=18.47% rate=10265 rows/s
+[2026-10-19 15:31:51] iter=12500 admitted=1250100 restarts=50 faults=125 rss_kb=333732 growth=21.26% rate=10178 rows/s
+[2026-10-19 15:32:17] iter=15000 admitted=1500100 restarts=60 faults=150 rss_kb=327704 growth=19.07% rate=10086 rows/s
+[2026-10-19 15:32:43] iter=17500 admitted=1750100 restarts=70 faults=175 rss_kb=326120 growth=18.50% rate=10013 rows/s
+[2026-10-19 15:33:10] iter=20000 admitted=2000100 restarts=80 faults=200 rss_kb=325220 growth=18.17% rate=9933 rows/s
+[2026-10-19 15:33:37] iter=22500 admitted=2250100 restarts=90 faults=225 rss_kb=323272 growth=17.46% rate=9848 rows/s
+[2026-10-19 15:34:04] iter=25000 admitted=2500100 restarts=100 faults=250 rss_kb=324924 growth=18.06% rate=9770 rows/s
+[2026-10-19 15:34:32] iter=27500 admitted=2750100 restarts=110 faults=275 rss_kb=330340 growth=20.03% rate=9683 rows/s
+[2026-10-19 15:35:01] iter=30000 admitted=3000100 restarts=120 faults=300 rss_kb=334340 growth=21.48% rate=9593 rows/s
+[2026-10-19 15:35:30] iter=32500 admitted=3250100 restarts=130 faults=325 rss_kb=315736 growth=14.72% rate=9513 rows/s
+[2026-10-19 15:35:59] iter=35000 admitted=3500100 restarts=140 faults=350 rss_kb=327808 growth=19.11% rate=9433 rows/s
+[2026-10-19 15:36:29] iter=37500 admitted=3750100 restarts=150 faults=375 rss_kb=328412 growth=19.33% rate=9351 rows/s
+[2026-10-19 15:36:59] iter=39987 admitted=3998800 restarts=159 faults=399 rss_kb=371208 growth=34.88% rate=9277 rows/s
+[2026-10-19 15:37:00] iter=40000 admitted=4000100 restarts=160 faults=400 rss_kb=346316 growth=25.84% rate=9277 rows/s
+[2026-10-19 15:37:29] iter=42489 admitted=4249000 restarts=169 faults=424 rss_kb=357520 growth=29.91% rate=9213 rows/s
+[2026-10-19 15:37:30] iter=42500 admitted=4250100 restarts=170 faults=425 rss_kb=334480 growth=21.54% rate=9214 rows/s
+[2026-10-19 15:38:00] iter=45000 admitted=4500100 restarts=180 faults=450 rss_kb=338116 growth=22.86% rate=9163 rows/s
+[2026-10-19 15:38:29] iter=47492 admitted=4749300 restarts=189 faults=474 rss_kb=345128 growth=25.40% rate=9113 rows/s
+[2026-10-19 15:38:30] iter=47500 admitted=4750100 restarts=190 faults=475 rss_kb=323512 growth=17.55% rate=9113 rows/s
+[2026-10-19 15:38:59] iter=49903 admitted=4990400 restarts=199 faults=499 rss_kb=350824 growth=27.47% rate=9053 rows/s
+{
+  "status": "success",
+  "passed": false,
+  "iterations": 50000,
+  "total_admissions": 5000000,
+  "restarts_count": 199,
+  "faults_injected": 499,
+  "post_warmup_rss_kb": 275212,
+  "final_rss_kb": 346404,
+  "rss_growth_pct": 25.87,
+  "elapsed_seconds": 552.24
+}

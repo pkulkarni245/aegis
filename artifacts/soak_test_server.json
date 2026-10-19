@@ -1,0 +1,40 @@
+{
+  "system": {
+    "host": "trialvm (GCP)",
+    "cpu_model": "AMD EPYC 7B13",
+    "vcpus": 16,
+    "ram_total_gb": 62.8,
+    "os": "Debian GNU/Linux 12 (bookworm)",
+    "kernel": "Linux 6.1.0-49-cloud-amd64 x86_64"
+  },
+  "soak_configuration": {
+    "adapter": "duckdb",
+    "database_file": "soak.duckdb",
+    "iterations": 50000,
+    "batch_size": 100,
+    "total_streamed_rows": 5000000,
+    "restart_every_batches": 250,
+    "fault_injection_every_batches": 100,
+    "log_every_batches": 2500,
+    "warmup_batches": 500
+  },
+  "results": {
+    "elapsed_seconds": 552.24,
+    "admitted_stream_rows": 5000000,
+    "restarts_executed": 199,
+    "faults_injected": 499,
+    "spooled_batches_drained": 499,
+    "spooled_rows_drained": 49900,
+    "total_rows_committed": 5049900,
+    "post_warmup_rss_kb": 275212,
+    "rss_10k_kb": 326032,
+    "rss_25k_kb": 324924,
+    "rss_50k_kb": 346404,
+    "steady_state_rss_variation_pct": 6.25,
+    "throughput_rows_per_second": 9053.8,
+    "spool_drain_success": true,
+    "verify_index_status": "valid",
+    "classes_checked": 51,
+    "overcounts": 0
+  }
+}

@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pyarrow as pa
+from aegis.adapters.base import StorageAdapter
 from aegis.adapters.memory import MemoryAdapter
 from aegis.gate import AegisGate
 from aegis.models import BatchVerdict
@@ -41,13 +42,22 @@ def get_current_rss_kb() -> int:
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
-def _make_soak_policy(table_name: str = "soak_patients", k: int = 5) -> Policy:
+def _make_soak_policy(
+    table_name: str = "soak_patients",
+    adapter_name: str = "memory",
+    db_path: str = "soak.duckdb",
+    k: int = 5,
+) -> Policy:
+    table_cfg: dict[str, Any] = {"name": table_name, "adapter": adapter_name}
+    if adapter_name == "duckdb":
+        table_cfg["database"] = db_path
+
     data: dict[str, Any] = {
         "policy_version": "1.0.0",
         "status": "approved",
         "mode": "ENFORCE",
         "integration_mode": "SDK",
-        "table": {"name": table_name, "adapter": "memory"},
+        "table": table_cfg,
         "enforcement": {
             "approved_by": "sec_officer",
             "approved_at": "2026-10-15T00:00:00Z",
@@ -87,12 +97,30 @@ def run_soak_test(
     batch_size: int = 50,
     restart_every: int = 25,
     inject_fault_every: int = 15,
+    duration_seconds: float | None = None,
+    log_every: int = 1000,
+    adapter_type: str = "memory",
 ) -> dict[str, Any]:
     """Execute continuous admissions, restarts, fault injections, and verify memory RSS growth."""
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    policy = _make_soak_policy()
     schema = pa.schema([("age", pa.int64()), ("zip", pa.string()), ("id", pa.string())])
-    adapter = MemoryAdapter(schema=schema)
+
+    adapter: StorageAdapter
+    if adapter_type == "duckdb":
+        from aegis.adapters.duckdb import DuckDBAdapter
+
+        db_path = str(state_dir / "soak.duckdb")
+        policy = _make_soak_policy(adapter_name="duckdb", db_path=db_path)
+        adapter = DuckDBAdapter(
+            database=db_path,
+            table="soak_patients",
+            initial_schema=schema,
+        )
+        adapter.connect()
+        adapter.prepare()
+    else:
+        policy = _make_soak_policy(adapter_name="memory")
+        adapter = MemoryAdapter(schema=schema)
 
     audit_key = b"\x01" * 32
     spool_key = b"\x02" * 32
@@ -116,13 +144,27 @@ def run_soak_test(
     orig_commit = adapter.commit
 
     start_time = time.monotonic()
+    last_log_time = start_time
 
     try:
-        for i in range(iterations):
+        i = 0
+        while True:
+            now = time.monotonic()
+            if duration_seconds is not None:
+                if now - start_time >= duration_seconds:
+                    break
+            elif i >= iterations:
+                break
+
             # Warmup RSS measurement
             if i == warmup_iterations:
                 gc.collect()
                 post_warmup_rss_kb = get_current_rss_kb()
+                logger.info(
+                    "warmup_complete iterations=%d post_warmup_rss_kb=%d",
+                    i,
+                    post_warmup_rss_kb,
+                )
 
             # Simulated process restart / snapshot reload
             if i > 0 and restart_every > 0 and i % restart_every == 0:
@@ -160,6 +202,25 @@ def run_soak_test(
             gate.admit(batch, f"batch_{i}")
             total_admissions += batch_size
 
+            if log_every > 0 and (i % log_every == 0 or now - last_log_time >= 30.0):
+                current_rss = get_current_rss_kb()
+                growth = (
+                    ((current_rss - post_warmup_rss_kb) / max(1, post_warmup_rss_kb) * 100.0)
+                    if post_warmup_rss_kb > 0
+                    else 0.0
+                )
+                rate = total_admissions / max(0.001, now - start_time)
+                print(
+                    f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] iter={i} "
+                    f"admitted={total_admissions} restarts={restarts_count} "
+                    f"faults={faults_injected} rss_kb={current_rss} "
+                    f"growth={growth:.2f}% rate={rate:.0f} rows/s",
+                    flush=True,
+                )
+                last_log_time = now
+
+            i += 1
+
         gc.collect()
         final_rss_kb = get_current_rss_kb()
         if post_warmup_rss_kb == 0:
@@ -191,14 +252,45 @@ def main() -> None:
     parser.add_argument("--iterations", type=int, default=100, help="Total admission iterations")
     parser.add_argument("--warmup", type=int, default=20, help="Warmup iterations")
     parser.add_argument("--batch-size", type=int, default=100, help="Rows per batch")
+    parser.add_argument(
+        "--restart-every", type=int, default=100, help="Restart gate every N iterations"
+    )
+    parser.add_argument(
+        "--inject-fault-every", type=int, default=50, help="Inject fault every N iterations"
+    )
+    parser.add_argument(
+        "--duration-seconds", type=float, default=None, help="Duration to run in seconds"
+    )
+    parser.add_argument(
+        "--duration-hours", type=float, default=None, help="Duration to run in hours"
+    )
+    parser.add_argument(
+        "--adapter",
+        type=str,
+        default="duckdb",
+        choices=["memory", "duckdb"],
+        help="Storage adapter to use (default: duckdb)",
+    )
+    parser.add_argument(
+        "--log-every", type=int, default=1000, help="Log progress every N iterations"
+    )
     parser.add_argument("--state-dir", type=str, default="./soak_state", help="State directory")
     args = parser.parse_args()
+
+    duration = args.duration_seconds
+    if args.duration_hours is not None:
+        duration = args.duration_hours * 3600.0
 
     report = run_soak_test(
         Path(args.state_dir),
         iterations=args.iterations,
         warmup_iterations=args.warmup,
         batch_size=args.batch_size,
+        restart_every=args.restart_every,
+        inject_fault_every=args.inject_fault_every,
+        duration_seconds=duration,
+        log_every=args.log_every,
+        adapter_type=args.adapter,
     )
     print(json.dumps(report, indent=2))
     raise SystemExit(0 if report["passed"] else 1)

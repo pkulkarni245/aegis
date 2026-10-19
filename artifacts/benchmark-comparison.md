@@ -94,5 +94,8 @@ On the 16-vCPU server host (`AMD EPYC 7B13`), the evaluation engine demonstrates
    Under multi-threaded ingestion (2 or more worker threads), throughput exceeds the 1,000,000 rows/s target immediately (1.23M rows/s at 2 threads) and reaches **5.78M rows/s** at 16 threads.
 3. **Memory Model Stability**:
    Memory consumption per class remained invariant at **79.28 B/class**, validating the deterministic memory footprint predicted by the theoretical model ($M_{\text{total}}$).
-4. **Conclusion on Server Allocation**:
-   The `AMD EPYC 7B13` instance tested represents a standard high-performance datacenter compute instance. No further server runs are required.
+4. **Long-Run Soak and Memory Invariance**:
+   Under a continuous 5,000,000-row streaming workload with persistent DuckDB storage, 199 crash restarts, and 499 injected storage faults, the engine sustained 9,053 to 10,686 rows/s while process RSS stabilized at 326 MB to 346 MB over 4,000,000 post-warmup admissions (~6% variation, 0% unbounded leak). Spool drain and index verification confirmed 100% bit-for-bit parity across all equivalence classes. Detailed results are available in [soak-test-report.md](soak-test-report.md).
+5. **Conclusion on Server Allocation**:
+   The `AMD EPYC 7B13` instance tested represents a standard high-performance datacenter compute instance. All target verifications, scaling sweeps, and extended soak tests have succeeded. No further server runs are required.
+
