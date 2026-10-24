@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::class_key::ClassKey;
 use crate::dictionary::{is_provisional, BatchProvisionalDict, Dictionary};
-use crate::entity::{hash_entity_bytes, hash_entity_token};
+use crate::entity::extract_entity_token;
 use crate::error::CoreError;
 use crate::generalize::generalize_value;
 use crate::identifiers::IdentifierVerifier;
@@ -550,7 +550,9 @@ impl<'a> GateEvaluator<'a> {
             if !has_invalid_value && !has_missing_anchor {
                 if let Some(ek_idx) = entity_col_idx {
                     let col = batch.column(ek_idx);
-                    if col.is_null(row_idx) {
+                    if col.is_null(row_idx)
+                        || extract_entity_token(col, row_idx).is_none()
+                    {
                         has_missing_anchor = true;
                     }
                 }
@@ -728,13 +730,7 @@ impl<'a> GateEvaluator<'a> {
             // Extract entity id if ENTITY model
             if let Some(ek_idx) = entity_col_idx {
                 let col = batch.column(ek_idx);
-                let ent_id = if col.data_type() == &DataType::Utf8 {
-                    let s = col.as_string::<i32>().value(row_idx);
-                    hash_entity_token(s)
-                } else {
-                    // Fallback to byte representation
-                    hash_entity_bytes(&[row_idx as u8])
-                };
+                let ent_id = extract_entity_token(col, row_idx).unwrap_or(0);
                 row_entity_ids[row_idx] = Some(ent_id);
             }
         }
@@ -1300,69 +1296,6 @@ impl<'a> GateEvaluator<'a> {
         q_deltas.sort_by(|a, b| a.class_key.cmp(&b.class_key));
 
         (deltas, q_deltas)
-    }
-
-    /// Fixpoint recompute helper for commit conflicts or row removals (Step G).
-    /// Re-evaluates affected classes over remaining admitted rows.
-    pub fn recompute_affected_classes(
-        &self,
-        plan: &mut EvaluationPlan,
-        affected_classes: &[ClassKey],
-    ) -> Result<(), CoreError> {
-        let affected_set: hashbrown::HashSet<&ClassKey> = affected_classes.iter().collect();
-
-        // Check if any admitted delta matches an affected class
-        let mut state_changed = false;
-        for delta in &mut plan.deltas {
-            if affected_set.contains(&delta.class_key) {
-                // If candidate count in delta is now below k, it may transition to BELOW_K
-                let k = self.policy.k;
-                let cand_count = if self.policy.subject_model == SubjectModel::Entity {
-                    delta.entity_counts.len() as u32
-                } else {
-                    delta.row_count
-                };
-
-                let hist = self.trie.lookup(&delta.class_key);
-                if hist + cand_count < k {
-                    state_changed = true;
-                    // Transition to BelowK
-                    delta.row_count = 0;
-                }
-            }
-        }
-
-        if state_changed
-            && self
-                .policy
-                .transaction_mode
-                .eq_ignore_ascii_case("ALL_OR_NOTHING")
-        {
-            if self
-                .policy
-                .all_or_nothing_action
-                .eq_ignore_ascii_case("REJECT")
-            {
-                return Err(CoreError::BatchRejected {
-                    reasons: vec!["ALL_OR_NOTHING".to_string()],
-                });
-            } else {
-                for v in &mut plan.row_verdict {
-                    if *v == RowVerdict::Admitted as u8 {
-                        *v = RowVerdict::Quarantined as u8;
-                    }
-                }
-                for r in &mut plan.row_reason {
-                    if *r == RowReason::None as u8 {
-                        *r = RowReason::AllOrNothing as u8;
-                    }
-                }
-                plan.admitted = None;
-                plan.deltas.clear();
-            }
-        }
-
-        Ok(())
     }
 }
 

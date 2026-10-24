@@ -674,6 +674,15 @@ impl Engine {
         catch_and_map(py, move || py.detach(move || inner.query_class_counts(&rb)))
     }
 
+    fn trie_classes(&self) -> u64 {
+        self.inner.trie_classes()
+    }
+
+    fn export_class_counts(&self, py: Python<'_>) -> PyResult<Vec<(String, u32)>> {
+        let inner = self.inner.clone();
+        catch_and_map(py, move || py.detach(move || Ok(inner.export_class_counts())))
+    }
+
     #[pyo3(signature = (batch, batch_id, *, batch_id_column = false, path = "auto", release = false))]
     fn evaluate(
         &self,
@@ -745,6 +754,11 @@ impl Engine {
 
     fn watermark(&self) -> String {
         self.inner.watermark()
+    }
+
+    #[pyo3(signature = (watermark))]
+    fn set_watermark(&self, watermark: &str) {
+        self.inner.set_watermark(watermark);
     }
 
     fn sequence(&self) -> u64 {

@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8"/>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 960px; height: 515px; overflow: hidden; background: #FFFFFF; }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 515" width="960" height="515">
+  <rect width="960" height="515" fill="#FFFFFF"/>
+  
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1E3A8A"/>
+    </marker>
+    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#991B1B"/>
+    </marker>
+  </defs>
+  <style>
+    text {
+      font-family: 'Liberation Serif', 'Times New Roman', Times, Georgia, serif;
+      fill: #111827;
+    }
+    .sans {
+      font-family: 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif;
+    }
+    .mono {
+      font-family: 'Liberation Mono', 'Courier New', monospace;
+    }
+    .title {
+      font-size: 14.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .subtitle {
+      font-size: 12.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .label {
+      font-size: 11px;
+      fill: #111827;
+    }
+    .small {
+      font-size: 10px;
+      fill: #374151;
+    }
+    .caption {
+      font-size: 9.5px;
+      fill: #4B5563;
+    }
+    .box {
+      fill: #FFFFFF;
+      stroke: #111827;
+      stroke-width: 1.2;
+    }
+    .box-accent {
+      fill: #F3F4F6;
+      stroke: #1E3A8A;
+      stroke-width: 1.4;
+    }
+    .box-warn {
+      fill: #FEF2F2;
+      stroke: #991B1B;
+      stroke-width: 1.3;
+    }
+    .box-muted {
+      fill: #F9FAFB;
+      stroke: #9CA3AF;
+      stroke-width: 1;
+    }
+    .line-solid {
+      stroke: #111827;
+      stroke-width: 1.2;
+      fill: none;
+    }
+    .line-navy {
+      stroke: #1E3A8A;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .line-crimson {
+      stroke: #991B1B;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .axis {
+      stroke: #111827;
+      stroke-width: 1;
+      fill: none;
+    }
+    .grid {
+      stroke: #E5E7EB;
+      stroke-width: 1;
+      stroke-dasharray: 3,3;
+      fill: none;
+    }
+  </style>
+
+
+  <!-- Phase 1 Container: Ingestion & Pre-Filtering -->
+  <rect x="20" y="14" width="920" height="106" fill="#F9FAFB" stroke="#9CA3AF" stroke-width="1"/>
+  <text x="34" y="33" class="subtitle">1. Pre-Evaluation Pipeline (Steps A - E)</text>
+
+  <rect x="34" y="44" width="150" height="62" class="box"/>
+  <text x="109" y="64" text-anchor="middle" class="label" font-weight="bold">Step A: Batch &amp; Scrub</text>
+  <text x="109" y="80" text-anchor="middle" class="caption">Schema signature &amp; PII</text>
+  <text x="109" y="94" text-anchor="middle" class="caption">regex / Luhn verification</text>
+
+  <line x1="184" y1="75" x2="210" y2="75" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="212" y="44" width="154" height="62" class="box"/>
+  <text x="289" y="64" text-anchor="middle" class="label" font-weight="bold">Step B: Normalize</text>
+  <text x="289" y="80" text-anchor="middle" class="caption">NFC Unicode, -0.0 float,</text>
+  <text x="289" y="94" text-anchor="middle" class="caption">anchor QI validation</text>
+
+  <line x1="366" y1="75" x2="392" y2="75" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="394" y="44" width="160" height="62" class="box"/>
+  <text x="474" y="64" text-anchor="middle" class="label" font-weight="bold">Step D: Generalize g(r)</text>
+  <text x="474" y="80" text-anchor="middle" class="caption">Opt-in hierarchy mapping</text>
+  <text x="474" y="94" text-anchor="middle" class="caption">(Write-Through PC-3)</text>
+
+  <line x1="554" y1="75" x2="580" y2="75" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="582" y="44" width="168" height="62" class="box"/>
+  <text x="666" y="64" text-anchor="middle" class="label" font-weight="bold">Step D.2: Ingestion Filters</text>
+  <text x="666" y="80" text-anchor="middle" class="caption">Per-source arrival baseline</text>
+  <text x="666" y="94" text-anchor="middle" class="caption">60s rolling z-score rate limit</text>
+
+  <line x1="750" y1="75" x2="776" y2="75" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="778" y="44" width="152" height="62" class="box-accent"/>
+  <text x="854" y="64" text-anchor="middle" class="label" font-weight="bold">Step E: Aggregate</text>
+  <text x="854" y="80" text-anchor="middle" class="caption">Group by class t; count</text>
+  <text x="854" y="94" text-anchor="middle" class="mono caption">c_batch(t) &amp; extract entities</text>
+
+  <!-- Connector from Step E down to Step F -->
+  <path d="M 854 106 L 854 124 L 135 124 L 135 152" class="line-solid" marker-end="url(#arrow)"/>
+
+  <!-- Phase 2 Container: Dual-Stage Index Evaluation (Step F & Step G) -->
+  <rect x="20" y="136" width="920" height="136" fill="#F9FAFB" stroke="#9CA3AF" stroke-width="1"/>
+  <text x="34" y="153" class="subtitle">2. Dual-Stage Zero-I/O Evaluation Engine (Steps F - G)</text>
+
+  <rect x="38" y="160" width="194" height="98" class="box"/>
+  <text x="135" y="180" text-anchor="middle" class="label" font-weight="bold">Step F.1: Short-Circuit</text>
+  <text x="135" y="198" text-anchor="middle" class="mono small">Is c_batch(t) &gt;= k?</text>
+  <text x="135" y="217" text-anchor="middle" class="caption">If YES: Self-sufficient cohort;</text>
+  <text x="135" y="231" text-anchor="middle" class="caption">admit directly to Step H</text>
+  <text x="135" y="245" text-anchor="middle" class="caption">(Zero historical I/O)</text>
+
+  <line x1="232" y1="209" x2="274" y2="209" class="line-solid" marker-end="url(#arrow)"/>
+  <text x="253" y="201" text-anchor="middle" class="caption">No</text>
+
+  <rect x="276" y="160" width="290" height="98" class="box-accent"/>
+  <text x="421" y="180" text-anchor="middle" class="label" font-weight="bold">Step F.2: Stage 1 Spatial Void Gate</text>
+  <text x="421" y="197" text-anchor="middle" class="small">NMI Cliques S_1..S_m (|S_j| &lt;= 3)</text>
+  <text x="421" y="213" text-anchor="middle" class="caption">1. Domain check + Morton interval filter</text>
+  <text x="421" y="228" text-anchor="middle" class="caption">2. Exact 3D bounding box refinement</text>
+  <text x="421" y="244" text-anchor="middle" class="mono caption" fill="#1E3A8A">Outside any S_j =&gt; Proves c_hist^W(t) == 0</text>
+
+  <line x1="566" y1="209" x2="618" y2="209" class="line-solid" marker-end="url(#arrow)"/>
+  <text x="592" y="201" text-anchor="middle" class="caption">Unproven</text>
+
+  <rect x="620" y="160" width="304" height="98" class="box-accent"/>
+  <text x="772" y="180" text-anchor="middle" class="label" font-weight="bold">Step F.3: Stage 2 Prefix Trie (Authoritative)</text>
+  <text x="772" y="197" text-anchor="middle" class="small">Sorted by ascending NDV; SmallNode (deg&lt;=32) / LargeNode</text>
+  <text x="772" y="213" text-anchor="middle" class="mono small">c_hist = SpatialTrie.lookup(t, W)</text>
+  <text x="772" y="228" text-anchor="middle" class="caption">Check c_hist + c_adm(t) &gt;= k &amp; Provenance &gt;= s_min</text>
+  <text x="772" y="244" text-anchor="middle" class="caption">Step G: Fixpoint recompute on post-filter removals</text>
+
+  <!-- Clear Intermediate Routing Zone (y = 272 to 348) -->
+  <!-- Blue Path 1: From F.1 Short-Circuit to Protected Table -->
+  <path d="M 135 258 L 135 288 L 360 288 L 360 380" class="line-navy" marker-end="url(#arrow-navy)"/>
+
+  <!-- Blue Path 2: From Stage 2 Compliant to Protected Table -->
+  <path d="M 720 258 L 720 288 L 410 288 L 410 380" class="line-navy" marker-end="url(#arrow-navy)"/>
+
+  <!-- Blue Label Pill -->
+  <rect x="360" y="278" width="360" height="20" fill="#FFFFFF" stroke="#1E3A8A" stroke-width="1" rx="3"/>
+  <text x="540" y="292" text-anchor="middle" class="caption" fill="#1E3A8A" font-weight="bold">Admitted Partition A: c_adm &gt;= k or c_hist + c_adm &gt;= k (Step H Commit)</text>
+
+  <!-- Red Path 1: From Stage 1 Void to Quarantine -->
+  <path d="M 421 258 L 421 324 L 130 324 L 130 380" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <!-- Red Path 2: From Stage 2 Sub-k to Quarantine -->
+  <path d="M 850 258 L 850 324 L 160 324 L 160 380" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <!-- Red Label Pill -->
+  <rect x="360" y="314" width="360" height="20" fill="#FFFFFF" stroke="#991B1B" stroke-width="1" rx="3"/>
+  <text x="540" y="328" text-anchor="middle" class="caption" fill="#991B1B" font-weight="bold">Sub-k Cohorts: c_hist == 0 or c_hist + c_adm &lt; k (Diverted to Quarantine)</text>
+
+  <!-- Phase 3 Container: Commit, Quarantine & Audit (Steps H - I) -->
+  <rect x="20" y="348" width="920" height="152" fill="#F9FAFB" stroke="#9CA3AF" stroke-width="1"/>
+  <text x="34" y="367" class="subtitle">3. Storage Commit, Durable Quarantine &amp; State Protocol (Steps H - I)</text>
+
+  <!-- Box 1: Quarantine & Spool -->
+  <rect x="34" y="380" width="216" height="104" class="box-warn"/>
+  <text x="142" y="401" text-anchor="middle" class="label" font-weight="bold">Durable Quarantine Store</text>
+  <text x="142" y="418" text-anchor="middle" class="small">Isolated Sub-k &amp; AES Spool</text>
+  <text x="142" y="434" text-anchor="middle" class="caption">Zero exposure in published table;</text>
+  <text x="142" y="449" text-anchor="middle" class="caption">Idempotent background Reconciler</text>
+  <text x="142" y="464" text-anchor="middle" class="caption">(Deterministic release-&lt;sha256&gt; ID)</text>
+
+  <!-- Reconciler Promotion Connector from Box 1 to Box 2 -->
+  <line x1="250" y1="432" x2="294" y2="432" class="line-navy" marker-end="url(#arrow-navy)"/>
+  <text x="272" y="424" text-anchor="middle" class="caption" fill="#1E3A8A" font-weight="bold">Promote</text>
+
+  <!-- Box 2: Protected Lakehouse Table -->
+  <rect x="296" y="380" width="194" height="104" class="box"/>
+  <text x="393" y="401" text-anchor="middle" class="label" font-weight="bold">Protected Lakehouse Table</text>
+  <text x="393" y="418" text-anchor="middle" class="small">Step H: OCC Watermark Commit</text>
+  <text x="393" y="434" text-anchor="middle" class="caption">Verify watermark CAS == W;</text>
+  <text x="393" y="449" text-anchor="middle" class="caption">fail-closed spool after 4 retries</text>
+  <text x="393" y="464" text-anchor="middle" class="caption">Iceberg / Delta / DuckDB / Oracle</text>
+
+  <line x1="490" y1="432" x2="512" y2="432" class="line-solid" marker-end="url(#arrow)"/>
+
+  <!-- Box 3: Step I State Protocol -->
+  <rect x="514" y="380" width="208" height="104" class="box-accent"/>
+  <text x="618" y="401" text-anchor="middle" class="label" font-weight="bold">Step I: State Application</text>
+  <text x="618" y="418" text-anchor="middle" class="small">Invariant I2: trie &lt;= c_hist^W</text>
+  <text x="618" y="434" text-anchor="middle" class="caption">Admit: Increment AFTER commit</text>
+  <text x="618" y="449" text-anchor="middle" class="caption">Delete: Decrement BEFORE commit</text>
+  <text x="618" y="464" text-anchor="middle" class="caption">+ Encrypted Snapshot (.aegissnap)</text>
+
+  <line x1="722" y1="432" x2="746" y2="432" class="line-solid" marker-end="url(#arrow)"/>
+
+  <!-- Box 4: Audit & Constant-Time Response -->
+  <rect x="748" y="380" width="180" height="104" class="box"/>
+  <text x="838" y="401" text-anchor="middle" class="label" font-weight="bold">Audit &amp; Side-Channel Floor</text>
+  <text x="838" y="418" text-anchor="middle" class="small">SHA-256 + Ed25519 Ledger</text>
+  <text x="838" y="434" text-anchor="middle" class="caption">Key-isolated hash chaining;</text>
+  <text x="838" y="449" text-anchor="middle" class="caption">Padded execution to tau_floor</text>
+  <text x="838" y="464" text-anchor="middle" class="caption">(AEG-ADV-006 timing defense)</text>
+</svg>
+</body>
+</html>

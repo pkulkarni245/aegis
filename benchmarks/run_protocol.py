@@ -24,6 +24,7 @@ from typing import Any, Callable, Optional
 import duckdb
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 from aegis._core import Engine
 from aegis.policy import Policy
 
@@ -104,7 +105,28 @@ def generate_synthetic_dataset(
 
 
 def generate_uci_adult_dataset(num_rows: int = 32_561) -> pa.Table:
-    """Generate synthetic UCI Adult Census archetype dataset."""
+    """Load real UCI Adult Census dataset if available, otherwise generate archetype."""
+    adult_csv = Path("/tmp/adult.csv")
+    if adult_csv.exists():
+        import pyarrow.csv as pacsv
+        raw_table = pacsv.read_csv(adult_csv)
+        n = min(num_rows, raw_table.num_rows)
+        sub = raw_table.slice(0, n)
+        qi_cols = {
+            "age": pc.cast(sub["age"], pa.int64()),
+            "workclass": pc.cast(sub["workclass"], pa.string()),
+            "education": pc.cast(sub["education"], pa.string()),
+            "education_num": pc.cast(sub["education_num"], pa.int64()),
+            "marital_status": pc.cast(sub["marital_status"], pa.string()),
+            "occupation": pc.cast(sub["occupation"], pa.string()),
+            "race": pc.cast(sub["race"], pa.string()),
+            "sex": pc.cast(sub["sex"], pa.string()),
+            "hours_per_week": pc.cast(sub["hours_per_week"], pa.int64()),
+            "subject_token": pa.array([f"adult_{i}" for i in range(n)], type=pa.string()),
+            "diagnosis": pc.cast(sub["income"], pa.string()),
+        }
+        return pa.table(qi_cols)
+
     np.random.seed(42)
     random.seed(42)
 
@@ -170,7 +192,26 @@ def generate_uci_adult_dataset(num_rows: int = 32_561) -> pa.Table:
 
 
 def generate_uci_diabetes_dataset(num_rows: int = 101_766) -> pa.Table:
-    """Generate synthetic UCI Diabetes 130-US Hospitals archetype dataset."""
+    """Load real UCI Diabetes 130-US Hospitals dataset if available, otherwise generate archetype."""
+    diab_parquet = Path("/tmp/real_uci_diabetes_100k.parquet")
+    if diab_parquet.exists():
+        import pyarrow.parquet as pq
+        raw_table = pq.read_table(diab_parquet)
+        n = min(num_rows, raw_table.num_rows)
+        sub = raw_table.slice(0, n)
+        diag_col = sub["diag_1_chapter"] if "diag_1_chapter" in sub.column_names else pa.array([f"diag_{i%5}" for i in range(n)], type=pa.string())
+        qi_cols = {
+            "time_in_hospital": pc.cast(sub["time_in_hospital"], pa.int64()),
+            "num_lab_procedures": pc.cast(sub["num_lab_procedures"], pa.int64()),
+            "num_procedures": pc.cast(sub["num_procedures"], pa.int64()),
+            "num_medications": pc.cast(sub["num_medications"], pa.int64()),
+            "number_diagnoses": pc.cast(sub["number_diagnoses"], pa.int64()),
+            "number_inpatient": pc.cast(sub["number_inpatient"], pa.int64()),
+            "subject_token": pa.array([f"patient_{i}" for i in range(n)], type=pa.string()),
+            "diagnosis": pc.cast(diag_col, pa.string()),
+        }
+        return pa.table(qi_cols)
+
     np.random.seed(42)
     random.seed(42)
 
@@ -195,8 +236,59 @@ def generate_uci_diabetes_dataset(num_rows: int = 101_766) -> pa.Table:
     )
 
 
-def generate_nyc_taxi_dataset(num_rows: int = 100_000) -> pa.Table:
-    """Generate NYC TLC Yellow Taxi 7-QI archetype dataset."""
+def generate_nyc_taxi_dataset(num_rows: int = 150_000) -> pa.Table:
+    """Load real NYC TLC Yellow Taxi dataset if available, otherwise generate archetype."""
+    taxi_parquet = Path("/tmp/nyc_taxi_2024_01.parquet")
+    if taxi_parquet.exists():
+        import pyarrow.parquet as pq
+        tab = pq.read_table(
+            taxi_parquet,
+            columns=[
+                "PULocationID",
+                "DOLocationID",
+                "RatecodeID",
+                "passenger_count",
+                "payment_type",
+                "trip_distance",
+                "tpep_pickup_datetime",
+            ],
+        )
+        n = min(num_rows, tab.num_rows)
+        sub = tab.slice(0, n)
+        hours = pc.hour(sub["tpep_pickup_datetime"])
+        dist = sub["trip_distance"]
+        dist_tier = pc.case_when(
+            pc.make_struct(
+                pc.less(dist, 1.0),
+                pc.less(dist, 2.0),
+                pc.less(dist, 3.0),
+                pc.less(dist, 5.0),
+                pc.less(dist, 10.0),
+            ),
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+        )
+        rate_code = pc.fill_null(sub["RatecodeID"], 1)
+        passengers = pc.fill_null(sub["passenger_count"], 1)
+        payment = pc.fill_null(sub["payment_type"], 1)
+        return pa.table(
+            {
+                "PULocationID": pc.cast(pc.fill_null(sub["PULocationID"], 1), pa.int64()),
+                "DOLocationID": pc.cast(pc.fill_null(sub["DOLocationID"], 1), pa.int64()),
+                "RatecodeID": pc.cast(rate_code, pa.int64()),
+                "passenger_count": pc.cast(passengers, pa.int64()),
+                "payment_type": pc.cast(payment, pa.int64()),
+                "dist_tier": pc.cast(dist_tier, pa.int64()),
+                "pickup_hour": pc.cast(hours, pa.int64()),
+                "subject_token": pa.array([f"ride_{i}" for i in range(n)], type=pa.string()),
+                "diagnosis": pa.array(["fare_ok"] * n, type=pa.string()),
+            }
+        )
+
     np.random.seed(42)
     random.seed(42)
 
@@ -339,13 +431,36 @@ def benchmark_trie_build_and_evaluation(
     engine = Engine(policy.json_str, audit_key=None, spool_key=None, spool_key_id=None)
 
     # 1. Measure Build Time (AEG-PERF-003)
+    if table.num_rows > 5_000:
+        n_hist = int(table.num_rows * 0.80)
+        hist_table = table.slice(0, n_hist)
+        stream_table = table.slice(n_hist, table.num_rows - n_hist)
+    else:
+        n_hist = table.num_rows
+        hist_table = table
+        stream_table = table
+
     t0 = time.perf_counter()
     engine.build_begin("wm-bench-0")
-    for offset in range(0, table.num_rows, 10_000):
-        chunk = table.slice(offset, min(10_000, table.num_rows - offset))
+    unit_rows: list[dict[str, Any]] = []
+    s1_enabled = bool(policy.raw.get("stage1", {}).get("enabled", False))
+    qi_cols = [str(q["column"]) for q in policy.quasi_identifiers]
+    for idx, offset in enumerate(range(0, hist_table.num_rows, 10_000)):
+        chunk = hist_table.slice(offset, min(10_000, hist_table.num_rows - offset))
         for rb in chunk.to_batches():
             engine.build_feed(rb)
+        if s1_enabled and chunk.num_rows > 0:
+            urow: dict[str, Any] = {"unit_id": f"part_{idx:04d}", "row_count": chunk.num_rows}
+            for col in qi_cols:
+                mm = pc.min_max(chunk[col]).as_py()
+                urow[f"{col}__min"] = mm["min"]
+                urow[f"{col}__max"] = mm["max"]
+            unit_rows.append(urow)
     engine.build_finish()
+    if s1_enabled and unit_rows:
+        bounds_tbl = pa.Table.from_pylist(unit_rows)
+        if bounds_tbl.num_rows > 0:
+            engine.set_stage1_bounds("wm-bench-0", bounds_tbl.to_batches()[0], True)
     build_time_s = time.perf_counter() - t0
 
     metrics = engine.metrics()
@@ -353,13 +468,13 @@ def benchmark_trie_build_and_evaluation(
     trie_bytes = int(metrics.get("aegis_trie_memory_bytes", 0))
 
     # 2. Warm Trie Evaluation Throughput (AEG-PERF-001)
-    eval_batch = table.slice(0, min(batch_size, table.num_rows)).to_batches()[0]
+    eval_batch = stream_table.slice(0, min(batch_size, stream_table.num_rows)).to_batches()[0]
 
     # Warm-up run
     engine.evaluate(eval_batch, "warmup_batch", batch_id_column=False)
 
     # Timed run
-    eval_iterations = 5 if quick else max(10, 50_000 // eval_batch.num_rows)
+    eval_iterations = 5 if quick else min(500, max(10, 50_000 // eval_batch.num_rows))
     eval_latencies_ms = []
 
     t_eval_start = time.perf_counter()
@@ -514,11 +629,38 @@ def sweep_threads(
     """Sweep concurrency across 1, 2, 4, 8, 16 threads."""
     engine = Engine(policy.json_str, audit_key=None, spool_key=None, spool_key_id=None)
     engine.build_begin("wm-thread-sweep")
-    for rb in table.slice(0, min(10_000, table.num_rows)).to_batches():
-        engine.build_feed(rb)
-    engine.build_finish()
+    unit_rows: list[dict[str, Any]] = []
+    s1_enabled = bool(policy.raw.get("stage1", {}).get("enabled", False))
+    qi_cols = [str(q["column"]) for q in policy.quasi_identifiers]
+    chunk_size = 10_000
 
-    eval_batch = table.slice(0, min(batch_size, table.num_rows)).to_batches()[0]
+    if table.num_rows > 5_000:
+        n_hist = int(table.num_rows * 0.80)
+        hist_table = table.slice(0, n_hist)
+        stream_table = table.slice(n_hist, table.num_rows - n_hist)
+    else:
+        n_hist = table.num_rows
+        hist_table = table
+        stream_table = table
+
+    for idx, offset in enumerate(range(0, hist_table.num_rows, chunk_size)):
+        chunk = hist_table.slice(offset, min(chunk_size, hist_table.num_rows - offset))
+        for rb in chunk.to_batches():
+            engine.build_feed(rb)
+        if s1_enabled and chunk.num_rows > 0:
+            urow: dict[str, Any] = {"unit_id": f"part_{idx:04d}", "row_count": chunk.num_rows}
+            for col in qi_cols:
+                mm = pc.min_max(chunk[col]).as_py()
+                urow[f"{col}__min"] = mm["min"]
+                urow[f"{col}__max"] = mm["max"]
+            unit_rows.append(urow)
+    engine.build_finish()
+    if s1_enabled and unit_rows:
+        bounds_tbl = pa.Table.from_pylist(unit_rows)
+        if bounds_tbl.num_rows > 0:
+            engine.set_stage1_bounds("wm-thread-sweep", bounds_tbl.to_batches()[0], True)
+
+    eval_batch = stream_table.slice(0, min(batch_size, stream_table.num_rows)).to_batches()[0]
     threads_sweep = [1, 2, 4, 8, 16]
     results = []
 

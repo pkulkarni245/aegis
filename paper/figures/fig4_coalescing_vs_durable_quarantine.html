@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8"/>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 960px; height: 350px; overflow: hidden; background: #FFFFFF; }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350">
+  <rect width="960" height="350" fill="#FFFFFF"/>
+  
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1E3A8A"/>
+    </marker>
+    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#991B1B"/>
+    </marker>
+  </defs>
+  <style>
+    text {
+      font-family: 'Liberation Serif', 'Times New Roman', Times, Georgia, serif;
+      fill: #111827;
+    }
+    .sans {
+      font-family: 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif;
+    }
+    .mono {
+      font-family: 'Liberation Mono', 'Courier New', monospace;
+    }
+    .title {
+      font-size: 14.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .subtitle {
+      font-size: 12.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .label {
+      font-size: 11px;
+      fill: #111827;
+    }
+    .small {
+      font-size: 10px;
+      fill: #374151;
+    }
+    .caption {
+      font-size: 9.5px;
+      fill: #4B5563;
+    }
+    .box {
+      fill: #FFFFFF;
+      stroke: #111827;
+      stroke-width: 1.2;
+    }
+    .box-accent {
+      fill: #F3F4F6;
+      stroke: #1E3A8A;
+      stroke-width: 1.4;
+    }
+    .box-warn {
+      fill: #FEF2F2;
+      stroke: #991B1B;
+      stroke-width: 1.3;
+    }
+    .box-muted {
+      fill: #F9FAFB;
+      stroke: #9CA3AF;
+      stroke-width: 1;
+    }
+    .line-solid {
+      stroke: #111827;
+      stroke-width: 1.2;
+      fill: none;
+    }
+    .line-navy {
+      stroke: #1E3A8A;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .line-crimson {
+      stroke: #991B1B;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .axis {
+      stroke: #111827;
+      stroke-width: 1;
+      fill: none;
+    }
+    .grid {
+      stroke: #E5E7EB;
+      stroke-width: 1;
+      stroke-dasharray: 3,3;
+      fill: none;
+    }
+  </style>
+
+
+  <!-- Panel A: Rejected Design -->
+  <rect x="18" y="16" width="448" height="318" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1"/>
+  <text x="242" y="38" text-anchor="middle" class="subtitle">(a) Rejected: Volatile In-Memory Coalescing Window (Delta tau = 200 ms)</text>
+
+  <rect x="34" y="56" width="96" height="50" class="box"/>
+  <text x="82" y="78" text-anchor="middle" class="label" font-weight="bold">Stream Writer</text>
+  <text x="82" y="94" text-anchor="middle" class="caption">Micro-batches</text>
+
+  <line x1="130" y1="81" x2="160" y2="81" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="162" y="52" width="154" height="58" class="box-warn"/>
+  <text x="239" y="73" text-anchor="middle" class="label" font-weight="bold" fill="#991B1B">Volatile Heap Buffer</text>
+  <text x="239" y="89" text-anchor="middle" class="small" fill="#991B1B">Hold uncommitted rows</text>
+  <text x="239" y="103" text-anchor="middle" class="caption" fill="#991B1B">Delta tau = 200 ms window</text>
+
+  <line x1="316" y1="81" x2="346" y2="81" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="348" y="56" width="104" height="50" class="box"/>
+  <text x="400" y="78" text-anchor="middle" class="label" font-weight="bold">Deferred Gate</text>
+  <text x="400" y="94" text-anchor="middle" class="caption">Evaluate at 200 ms</text>
+
+  <!-- Three Failure Boxes -->
+  <rect x="34" y="124" width="418" height="54" class="box-warn"/>
+  <text x="44" y="145" class="small" font-weight="bold" fill="#991B1B">Vulnerability 1 (Window Crash Data Loss):</text>
+  <text x="44" y="163" class="caption">Crash or container eviction during 200 ms window permanently loses acknowledged in-flight tuples.</text>
+
+  <rect x="34" y="188" width="418" height="54" class="box-warn"/>
+  <text x="44" y="209" class="small" font-weight="bold" fill="#991B1B">Vulnerability 2 (Micro-Burst Heap Exhaustion):</text>
+  <text x="44" y="227" class="caption">Sudden traffic spikes buffer uncommitted rows in RAM, violating deterministic memory capacity bounds.</text>
+
+  <rect x="34" y="252" width="418" height="66" class="box-warn"/>
+  <text x="44" y="272" class="small" font-weight="bold" fill="#991B1B">Vulnerability 3 (ACK-Latency Timing Side-Channel):</text>
+  <text x="44" y="290" class="caption">Populated classes return ACK in ~1.6 ms; novel singletons buffer for up to 200 ms.</text>
+  <text x="44" y="306" class="caption">External observer submitting single probe record easily infers historical class presence.</text>
+
+  <!-- Panel B: Accepted Design -->
+  <rect x="484" y="16" width="458" height="318" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1"/>
+  <text x="713" y="38" text-anchor="middle" class="subtitle">(b) Aegis: Instant Synchronous Gate + Durable Quarantine Spooling</text>
+
+  <rect x="500" y="56" width="96" height="50" class="box"/>
+  <text x="548" y="78" text-anchor="middle" class="label" font-weight="bold">Stream Writer</text>
+  <text x="548" y="94" text-anchor="middle" class="caption">Micro-batches</text>
+
+  <line x1="596" y1="81" x2="626" y2="81" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="628" y="52" width="168" height="58" class="box-accent"/>
+  <text x="712" y="72" text-anchor="middle" class="label" font-weight="bold">Synchronous Gate</text>
+  <text x="712" y="88" text-anchor="middle" class="small">&lt; 2 ms Instant Evaluation</text>
+  <text x="712" y="102" text-anchor="middle" class="caption">+ Constant-Time Response Floor</text>
+
+  <line x1="796" y1="71" x2="826" y2="71" class="line-navy" marker-end="url(#arrow-navy)"/>
+  <line x1="796" y1="91" x2="826" y2="91" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <rect x="828" y="46" width="100" height="36" class="box"/>
+  <text x="878" y="68" text-anchor="middle" class="mono caption" font-weight="bold">Table D_W</text>
+
+  <rect x="828" y="86" width="100" height="36" class="box-warn"/>
+  <text x="878" y="103" text-anchor="middle" class="mono caption" font-weight="bold" fill="#991B1B">Quarantine</text>
+  <text x="878" y="116" text-anchor="middle" class="caption">Isolated DB Table</text>
+
+  <!-- Three Guarantee Boxes -->
+  <rect x="500" y="132" width="426" height="50" class="box-muted"/>
+  <text x="512" y="152" class="small" font-weight="bold" fill="#1E3A8A">Guarantee 1 (Crash Durability &amp; Zero Window Loss):</text>
+  <text x="512" y="169" class="caption">Every acknowledged row is synchronously committed to D_W, Quarantine, or emergency spool.</text>
+
+  <rect x="500" y="192" width="426" height="50" class="box-muted"/>
+  <text x="512" y="212" class="small" font-weight="bold" fill="#1E3A8A">Guarantee 2 (Timing Side-Channel Defense, AEG-ADV-006):</text>
+  <text x="512" y="229" class="caption">Padded execution to tau_floor equalizes admit/quarantine RTT distributions across all verdicts.</text>
+
+  <rect x="500" y="252" width="426" height="66" class="box-muted"/>
+  <text x="512" y="272" class="small" font-weight="bold" fill="#1E3A8A">Guarantee 3 (Idempotent Cohort Promotion):</text>
+  <text x="512" y="290" class="caption">Reconciler daemon continuously monitors watermarks and promotes quarantined cohorts</text>
+  <text x="512" y="306" class="caption">into D_W via idempotent CAS transitions once cumulative arrivals reach k.</text>
+</svg>
+</body>
+</html>

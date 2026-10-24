@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8"/>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 960px; height: 405px; overflow: hidden; background: #FFFFFF; }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 405" width="960" height="405">
+  <rect width="960" height="405" fill="#FFFFFF"/>
+  
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1E3A8A"/>
+    </marker>
+    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#991B1B"/>
+    </marker>
+  </defs>
+  <style>
+    text {
+      font-family: 'Liberation Serif', 'Times New Roman', Times, Georgia, serif;
+      fill: #111827;
+    }
+    .sans {
+      font-family: 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif;
+    }
+    .mono {
+      font-family: 'Liberation Mono', 'Courier New', monospace;
+    }
+    .title {
+      font-size: 14.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .subtitle {
+      font-size: 12.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .label {
+      font-size: 11px;
+      fill: #111827;
+    }
+    .small {
+      font-size: 10px;
+      fill: #374151;
+    }
+    .caption {
+      font-size: 9.5px;
+      fill: #4B5563;
+    }
+    .box {
+      fill: #FFFFFF;
+      stroke: #111827;
+      stroke-width: 1.2;
+    }
+    .box-accent {
+      fill: #F3F4F6;
+      stroke: #1E3A8A;
+      stroke-width: 1.4;
+    }
+    .box-warn {
+      fill: #FEF2F2;
+      stroke: #991B1B;
+      stroke-width: 1.3;
+    }
+    .box-muted {
+      fill: #F9FAFB;
+      stroke: #9CA3AF;
+      stroke-width: 1;
+    }
+    .line-solid {
+      stroke: #111827;
+      stroke-width: 1.2;
+      fill: none;
+    }
+    .line-navy {
+      stroke: #1E3A8A;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .line-crimson {
+      stroke: #991B1B;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .axis {
+      stroke: #111827;
+      stroke-width: 1;
+      fill: none;
+    }
+    .grid {
+      stroke: #E5E7EB;
+      stroke-width: 1;
+      stroke-dasharray: 3,3;
+      fill: none;
+    }
+  </style>
+
+
+  <!-- Panel A Frame -->
+  <rect x="18" y="16" width="448" height="372" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1"/>
+  <text x="242" y="38" text-anchor="middle" class="subtitle">(a) Statistical Query Regime (Protected by Aggregation Barrier)</text>
+
+  <!-- Panel A Content -->
+  <rect x="36" y="64" width="116" height="78" class="box-muted"/>
+  <text x="94" y="90" text-anchor="middle" class="label" font-weight="bold">Raw Event Store</text>
+  <text x="94" y="108" text-anchor="middle" class="small">Locked Internal Table</text>
+  <text x="94" y="124" text-anchor="middle" class="caption">(Direct rows unexposed)</text>
+
+  <line x1="152" y1="103" x2="188" y2="103" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="190" y="56" width="132" height="94" class="box"/>
+  <text x="256" y="80" text-anchor="middle" class="label" font-weight="bold">Sketch / DP Engine</text>
+  <text x="256" y="98" text-anchor="middle" class="small">HLL++ / Theta / Laplace</text>
+  <text x="256" y="116" text-anchor="middle" class="mono caption">N_hat = N + eps</text>
+  <text x="256" y="134" text-anchor="middle" class="caption">Threshold: N_hat &gt;= 50</text>
+
+  <!-- Aggregation Barrier Line -->
+  <line x1="344" y1="50" x2="344" y2="181" stroke="#1E3A8A" stroke-width="2.2" stroke-dasharray="6,3"/>
+  <text x="344" y="198" text-anchor="middle" class="small" font-weight="bold" fill="#1E3A8A">AGGREGATION BARRIER</text>
+  <text x="344" y="212" text-anchor="middle" class="caption">(Blocks row-level linkage)</text>
+
+  <line x1="322" y1="103" x2="364" y2="103" class="line-solid" marker-end="url(#arrow)"/>
+
+  <rect x="366" y="64" width="84" height="78" class="box-accent"/>
+  <text x="408" y="90" text-anchor="middle" class="label" font-weight="bold">Scalar Out</text>
+  <text x="408" y="108" text-anchor="middle" class="mono caption">"Count: 51"</text>
+  <text x="408" y="124" text-anchor="middle" class="caption">Summary only</text>
+
+  <!-- Panel A Analysis Box -->
+  <rect x="36" y="232" width="414" height="138" class="box-muted"/>
+  <text x="48" y="254" class="label" font-weight="bold">Error Absorption Property (e.g., Google Analytics 4):</text>
+  <text x="48" y="274" class="small">1. Suppose true cohort size is c = 47 (&lt; k = 50), and sketch noise yields N_hat = 51.</text>
+  <text x="48" y="292" class="small">2. The consumer observes only the scalar integer "51" on an aggregate dashboard.</text>
+  <text x="48" y="310" class="small">3. Underlying quasi-identifier tuples (ZIP, birth date, sex) never cross</text>
+  <text x="60" y="326" class="small">the barrier; external voter-roll linkage is structurally impossible.</text>
+  <text x="48" y="350" class="small" font-weight="bold">Result: Sketch estimation variance (+/- sigma) does not expose individual records.</text>
+
+  <!-- Panel B Frame -->
+  <rect x="484" y="16" width="458" height="372" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1"/>
+  <text x="713" y="38" text-anchor="middle" class="subtitle">(b) Disaggregated Lakehouse Microdata Regime (No Aggregation Barrier)</text>
+
+  <!-- Panel B: Two Distinct Drift Paths -->
+  <!-- Vector 1: Append Drift -->
+  <rect x="498" y="56" width="160" height="58" class="box"/>
+  <text x="578" y="77" text-anchor="middle" class="label" font-weight="bold">Micro-Batch Append</text>
+  <text x="578" y="93" text-anchor="middle" class="mono caption">+Delta: novel t* (c_new = 1)</text>
+  <text x="578" y="107" text-anchor="middle" class="caption">c_hist(t*) = 0 &lt; k</text>
+
+  <line x1="658" y1="85" x2="692" y2="85" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <rect x="694" y="56" width="144" height="58" class="box-warn"/>
+  <text x="766" y="77" text-anchor="middle" class="label" font-weight="bold" fill="#991B1B">Admission Drift</text>
+  <text x="766" y="93" text-anchor="middle" class="mono caption" fill="#991B1B">c_(W+1)(t*) = 1 &lt; k</text>
+  <text x="766" y="107" text-anchor="middle" class="caption" fill="#991B1B">Unpeered Singleton in Parquet</text>
+
+  <!-- Vector 2: Retraction Erosion -->
+  <rect x="498" y="126" width="160" height="58" class="box"/>
+  <text x="578" y="147" text-anchor="middle" class="label" font-weight="bold">Record Erasure</text>
+  <text x="578" y="163" text-anchor="middle" class="mono caption">-Delta: delete 1 from t</text>
+  <text x="578" y="177" text-anchor="middle" class="caption">c_hist(t) = k</text>
+
+  <line x1="658" y1="155" x2="692" y2="155" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <rect x="694" y="126" width="144" height="58" class="box-warn"/>
+  <text x="766" y="147" text-anchor="middle" class="label" font-weight="bold" fill="#991B1B">Retraction Erosion</text>
+  <text x="766" y="163" text-anchor="middle" class="mono caption" fill="#991B1B">c_(W+1)(t) = k - 1 &lt; k</text>
+  <text x="766" y="177" text-anchor="middle" class="caption" fill="#991B1B">Exposes remaining k-1 peers</text>
+
+  <!-- Downstream Linkage -->
+  <line x1="838" y1="85" x2="864" y2="120" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+  <line x1="838" y1="155" x2="864" y2="120" class="line-crimson" marker-end="url(#arrow-crimson)"/>
+
+  <rect x="866" y="72" width="70" height="96" class="box"/>
+  <text x="901" y="96" text-anchor="middle" class="label" font-weight="bold">SQL / ML</text>
+  <text x="901" y="113" text-anchor="middle" class="small">&amp; Linkage</text>
+  <text x="901" y="132" text-anchor="middle" class="caption">Direct Joins with</text>
+  <text x="901" y="146" text-anchor="middle" class="caption">Voter Rolls</text>
+
+  <!-- Panel B Analysis Box -->
+  <rect x="498" y="200" width="430" height="170" class="box-muted"/>
+  <text x="510" y="222" class="label" font-weight="bold">Two Vectors of Privacy Drift in Incremental Storage:</text>
+  <text x="510" y="242" class="small"><tspan font-weight="bold">1. Admission Drift (Append):</tspan> Historical table D_W satisfies c_hist(t) &gt;= k.</text>
+  <text x="522" y="259" class="small">Micro-batch appends novel tuple t* = (Age 88, Female, 02138) with c_hist(t*) = 0,</text>
+  <text x="522" y="276" class="small">c_new(t*) = 1. Once committed to Parquet, t* is immediately queryable.</text>
+  <text x="510" y="298" class="small"><tspan font-weight="bold">2. Retraction Erosion (Erasure):</tspan> Class t had c_hist(t) = k. A single erasure</text>
+  <text x="522" y="315" class="small">reduces multiplicity to k - 1, retroactively exposing the remaining k - 1 rows.</text>
+  <text x="510" y="339" class="small" font-weight="bold" fill="#991B1B">Requirement: Pre-commit gate must guarantee FN = 0 (Invariant I1) with</text>
+  <text x="510" y="357" class="small" font-weight="bold" fill="#991B1B">zero historical Parquet file scans and bounded erosion audit logging.</text>
+</svg>
+</body>
+</html>

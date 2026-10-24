@@ -22,7 +22,6 @@ use smallvec::SmallVec;
 use crate::build::{BaselineReport, Stage2Builder};
 use crate::class_key::{compute_class_id, encode_canonical_class_bytes, ClassKey};
 use crate::dictionary::Dictionary;
-use crate::entity::hash_entity_token;
 use crate::error::CoreError;
 use crate::gate::{EvalOptions, EvaluationPlan, GateEvaluator, QuarantineDelta};
 use crate::generalize::generalize_value;
@@ -545,13 +544,9 @@ impl EngineCore {
                     })?;
                     let col = batch.column(ek_idx);
                     for (r, ck) in row_keys.into_iter().enumerate() {
-                        let token = if col.data_type() == &arrow_schema::DataType::Utf8 {
-                            col.as_string::<i32>().value(r)
-                        } else {
-                            ""
-                        };
-                        let ent_id = crate::entity::hash_entity_token(token);
-                        st.trie.insert_entity_encounter(&ck, ent_id, 1)?;
+                        if let Some(ent_id) = crate::entity::extract_entity_token(col, r) {
+                            st.trie.insert_entity_encounter(&ck, ent_id, 1)?;
+                        }
                     }
                 } else {
                     for ck in row_keys {
@@ -594,25 +589,21 @@ impl EngineCore {
                     })?;
                     let col = batch.column(ek_idx);
                     for (r, ck) in row_keys.into_iter().enumerate() {
-                        let token = if col.data_type() == &arrow_schema::DataType::Utf8 {
-                            col.as_string::<i32>().value(r)
-                        } else {
-                            ""
-                        };
-                        let ent_id = crate::entity::hash_entity_token(token);
-                        let prev = st.trie.lookup(&ck);
-                        let new_count = st.trie.subtract_entity_encounter(&ck, ent_id, 1);
-                        if prev >= self.policy.k && new_count > 0 && new_count < self.policy.k {
-                            let class_id = self.compute_class_id_for_key(&st, &ck);
-                            let rec = ErosionEventRecord {
-                                class_id,
-                                previous_count: prev,
-                                current_count: new_count,
-                                watermark: watermark.to_string(),
-                                created_at: Utc::now().to_rfc3339(),
-                            };
-                            st.erosion_events.push(rec.clone());
-                            erosion_records.push(rec);
+                        if let Some(ent_id) = crate::entity::extract_entity_token(col, r) {
+                            let prev = st.trie.lookup(&ck);
+                            let new_count = st.trie.subtract_entity_encounter(&ck, ent_id, 1);
+                            if prev >= self.policy.k && new_count > 0 && new_count < self.policy.k {
+                                let class_id = self.compute_class_id_for_key(&st, &ck);
+                                let rec = ErosionEventRecord {
+                                    class_id,
+                                    previous_count: prev,
+                                    current_count: new_count,
+                                    watermark: watermark.to_string(),
+                                    created_at: Utc::now().to_rfc3339(),
+                                };
+                                st.erosion_events.push(rec.clone());
+                                erosion_records.push(rec);
+                            }
                         }
                     }
                 } else {
@@ -1175,6 +1166,21 @@ impl EngineCore {
         Ok(results)
     }
 
+    pub fn trie_classes(&self) -> u64 {
+        self.state.read().trie.classes()
+    }
+
+    pub fn export_class_counts(&self) -> Vec<(String, u32)> {
+        let st = self.state.read();
+        let classes = st.trie.iter_classes();
+        let mut results = Vec::with_capacity(classes.len());
+        for (ck, count) in classes {
+            let class_id = self.compute_class_id_for_key(&st, &ck);
+            results.push((class_id, count));
+        }
+        results
+    }
+
     pub fn stage1_status(&self) -> HashMap<String, serde_json::Value> {
         let st = self.state.read();
         let mut m = HashMap::new();
@@ -1430,6 +1436,29 @@ impl EngineCore {
         st.sequence += 1;
         st.watermark = new_watermark.to_string();
 
+        let new_seq = st.sequence;
+        if let Some(ref mut s1) = st.stage1 {
+            let num_admitted = plan.admitted.as_ref().map(|b| b.num_rows()).unwrap_or(0);
+            if num_admitted > 0 {
+                let admitted_batch = plan.admitted.as_ref().unwrap();
+                let batch_bounds =
+                    crate::stage1::compute_batch_bounds(admitted_batch, &self.policy);
+                let unit_id = format!("batch_{}", plan.batch_id);
+                let new_wm = crate::trie::Watermark {
+                    sequence: new_seq,
+                    storage_version: new_watermark.to_string(),
+                };
+                if let Err(e) = s1.extend_with_box(&self.policy, unit_id, batch_bounds, new_wm) {
+                    tracing::warn!("Failed to extend Stage 1 with batch bounds: {e}");
+                    s1.watermark.sequence = new_seq;
+                    s1.watermark.storage_version = new_watermark.to_string();
+                }
+            } else {
+                s1.watermark.sequence = new_seq;
+                s1.watermark.storage_version = new_watermark.to_string();
+            }
+        }
+
         Ok(candidate_class_ids)
     }
 
@@ -1526,13 +1555,8 @@ impl EngineCore {
                 let mut entities = SmallVec::new();
                 if let Some(ek_idx) = entity_col_idx {
                     let col = batch.column(ek_idx);
-                    if !col.is_null(r) {
-                        let ent_str = if col.data_type() == &arrow_schema::DataType::Utf8 {
-                            col.as_string::<i32>().value(r)
-                        } else {
-                            ""
-                        };
-                        entities.push(hash_entity_token(ent_str));
+                    if let Some(ent_id) = crate::entity::extract_entity_token(col, r) {
+                        entities.push(ent_id);
                     }
                 }
 
@@ -1640,6 +1664,12 @@ impl EngineCore {
 
     pub fn watermark(&self) -> String {
         self.state.read().watermark.clone()
+    }
+
+    pub fn set_watermark(&self, watermark: &str) {
+        let mut st = self.state.write();
+        st.watermark = watermark.to_string();
+        st.sequence += 1;
     }
 
     pub fn sequence(&self) -> u64 {

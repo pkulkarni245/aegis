@@ -219,7 +219,18 @@ class Reconciler:
             assert commit_res is not None
             if not commit_res.already_committed:
                 self.gate.engine.apply(plan, commit_res.new_watermark)
-            self.gate.engine.quarantine_remove(class_id)
+                if self.gate._ledger is not None:
+                    self.gate._ledger.append_batch_decision(
+                        batch_id=rel_batch_id,
+                        policy_hash=self.gate.engine.policy_hash(),
+                        watermark_before=expected_watermark,
+                        watermark_after=commit_res.new_watermark,
+                        counts=plan.counts,
+                        reasons={},
+                        quarantined_records=[],
+                    )
+            if adm_cnt >= len(row_ids):
+                self.gate.engine.quarantine_remove(class_id)
 
         if not commit_res.already_committed and self.gate._snapshotter is not None:
             self.gate._snapshotter.notify(plan.counts.get("admitted", 0))

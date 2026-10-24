@@ -187,8 +187,30 @@ impl CliqueIntervalIndex {
     /// Evaluates whether a point is in a spatial void on this clique (LLR-S1-031..032).
     /// Returns `(is_void, candidates_scanned)`.
     pub fn evaluate_point(&self, point: &[OrderingKey]) -> (bool, usize) {
-        if point.len() != self.columns.len() {
+        if point.len() != self.columns.len()
+            || self.starts.is_empty()
+            || self.unit_boxes.is_empty()
+        {
             return (false, 0);
+        }
+
+        // 0. Global domain check (LLR-S1-011, Defect D1):
+        // If coordinate lies strictly outside the global bounding domain of all historical boxes,
+        // it is impossible for any unit box to contain it. Reject immediately as spatial void.
+        for (i, &pt) in point.iter().enumerate() {
+            match (self.domains[i], pt) {
+                (DimensionDomain::Int { lo, hi }, OrderingKey::Int(v)) => {
+                    if v < lo || v > hi {
+                        return (true, 0);
+                    }
+                }
+                (DimensionDomain::Float { lo, hi }, OrderingKey::Float(v)) => {
+                    if v < lo || v > hi {
+                        return (true, 0);
+                    }
+                }
+                _ => {}
+            }
         }
 
         // 1. Quantize coordinates
@@ -651,6 +673,42 @@ impl Stage1Index {
         self.raw_units = updated.raw_units;
         Ok(())
     }
+}
+
+/// Computes the column bounding box for a RecordBatch according to policy quasi-identifiers.
+pub fn compute_batch_bounds(
+    batch: &RecordBatch,
+    policy: &Policy,
+) -> HashMap<String, (Option<Value>, Option<Value>)> {
+    let mut bounds = HashMap::new();
+    let num_rows = batch.num_rows();
+    if num_rows == 0 {
+        return bounds;
+    }
+    for qi in &policy.quasi_identifiers {
+        if let Ok(idx) = batch.schema().index_of(&qi.column) {
+            if let Ok(vals) = ingest_array_column(batch.column(idx), qi.qi_type, &qi.column) {
+                let mut min_val: Option<Value> = None;
+                let mut max_val: Option<Value> = None;
+                for v_res in vals {
+                    if let Ok(v) = v_res {
+                        if !v.is_null() && v.ordering_key().is_some() {
+                            min_val = match min_val {
+                                None => Some(v.clone()),
+                                Some(curr) => Some(if v < curr { v.clone() } else { curr }),
+                            };
+                            max_val = match max_val {
+                                None => Some(v.clone()),
+                                Some(curr) => Some(if v > curr { v.clone() } else { curr }),
+                            };
+                        }
+                    }
+                }
+                bounds.insert(qi.column.clone(), (min_val, max_val));
+            }
+        }
+    }
+    bounds
 }
 
 #[cfg(test)]

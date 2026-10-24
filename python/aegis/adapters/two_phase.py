@@ -285,3 +285,18 @@ class TwoPhaseAdapter(StorageAdapter):
 
     def close(self) -> None:
         pass
+
+    def delete_quarantined(self, row_ids: Sequence[str], batch_id: str = "erasure") -> int:
+        if self._quarantine_table is None or self._quarantine_table.num_rows == 0 or not row_ids:
+            return 0
+        target_set = {str(r) for r in row_ids}
+        rids = self._quarantine_table["_aegis_row_id"].to_pylist()
+        keep_indices = [i for i, r in enumerate(rids) if str(r) not in target_set]
+        removed = self._quarantine_table.num_rows - len(keep_indices)
+        if removed > 0:
+            self._quarantine_table = (
+                self._quarantine_table.take(keep_indices)
+                if keep_indices
+                else self._quarantine_table.slice(0, 0)
+            )
+        return removed

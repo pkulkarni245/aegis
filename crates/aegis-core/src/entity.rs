@@ -1,5 +1,7 @@
 //! ENTITY subject model bookkeeping (LLR-ENT-001..005, AEG-IDX-004).
 
+use arrow_array::cast::AsArray;
+use arrow_array::ArrayRef;
 use hashbrown::HashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use xxhash_rust::xxh3::xxh3_128;
@@ -14,6 +16,61 @@ pub fn hash_entity_token(token: &str) -> u128 {
 #[inline]
 pub fn hash_entity_bytes(bytes: &[u8]) -> u128 {
     xxh3_128(bytes)
+}
+
+/// Extracts entity token as 128-bit hash from an Arrow array at a given row index.
+/// Returns None if the value is null or empty.
+pub fn extract_entity_token(array: &ArrayRef, row_idx: usize) -> Option<u128> {
+    if array.is_null(row_idx) {
+        return None;
+    }
+    if let Some(str_arr) = array.as_string_opt::<i32>() {
+        let s = str_arr.value(row_idx);
+        if s.is_empty() {
+            None
+        } else {
+            Some(hash_entity_token(s))
+        }
+    } else if let Some(str_arr) = array.as_string_opt::<i64>() {
+        let s = str_arr.value(row_idx);
+        if s.is_empty() {
+            None
+        } else {
+            Some(hash_entity_token(s))
+        }
+    } else if let Some(int_arr) = array.as_primitive_opt::<arrow_array::types::Int64Type>() {
+        let v = int_arr.value(row_idx);
+        let s = v.to_string();
+        Some(hash_entity_token(&s))
+    } else if let Some(int_arr) = array.as_primitive_opt::<arrow_array::types::Int32Type>() {
+        let v = int_arr.value(row_idx);
+        let s = v.to_string();
+        Some(hash_entity_token(&s))
+    } else if let Some(uint_arr) = array.as_primitive_opt::<arrow_array::types::UInt64Type>() {
+        let v = uint_arr.value(row_idx);
+        let s = v.to_string();
+        Some(hash_entity_token(&s))
+    } else if let Some(uint_arr) = array.as_primitive_opt::<arrow_array::types::UInt32Type>() {
+        let v = uint_arr.value(row_idx);
+        let s = v.to_string();
+        Some(hash_entity_token(&s))
+    } else if let Some(bin_arr) = array.as_binary_opt::<i32>() {
+        let b = bin_arr.value(row_idx);
+        if b.is_empty() {
+            None
+        } else {
+            Some(hash_entity_bytes(b))
+        }
+    } else if let Some(bin_arr) = array.as_binary_opt::<i64>() {
+        let b = bin_arr.value(row_idx);
+        if b.is_empty() {
+            None
+        } else {
+            Some(hash_entity_bytes(b))
+        }
+    } else {
+        None
+    }
 }
 
 /// Bookkeeping table for ENTITY subject model (LLR-ENT-002..004).

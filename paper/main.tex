@@ -1,0 +1,781 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{hyperref}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage[super]{cite}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\newtheorem{invariant}{Invariant}
+\newtheorem{definition}{Definition}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!70!black,
+  citecolor=blue!70!black,
+  urlcolor=blue!70!black
+}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!4},
+  keywordstyle=\bfseries\color{blue!70!black},
+  commentstyle=\itshape\color{gray!80!black},
+  stringstyle=\color{red!60!black},
+  numbers=none,
+  tabsize=2,
+  showstringspaces=false
+}
+
+\title{\textbf{Zero-I/O Admission Control for Real-Time Lakehouse Privacy:\\The Aegis Architecture}}
+\author{
+  \textbf{Pavan Kulkarni}\\
+  \href{https://pavankulkarni.com}{pavankulkarni.com} \quad \textbar \quad \href{https://github.com/pkulkarni245/aegis}{github.com/pkulkarni245/aegis}
+}
+\date{October 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Enterprise analytical data lakehouses built on open table formats such as Apache Iceberg~\cite{iceberg2024spec} and Delta Lake~\cite{armbrust2020deltalake} continuously ingest streaming micro-batches into publication-boundary tables that must maintain statutory $k$-anonymity~\cite{samarati1998protecting,samarati2001protecting,sweeney2002kanonymity} for secondary research, clinical epidemiology, and longitudinal analytics. While initial historical snapshots are scrubbed and audited prior to release, subsequent incremental appends and regulatory record erasures induce \emph{privacy drift}: arriving low-multiplicity cohorts enter durable storage before reaching threshold $k$ (\emph{admission drift})---creating an immediate re-identification exposure window---or deletions erode previously compliant equivalence classes below $k$ (\emph{retraction erosion}). Enforcing $k$-anonymity at stream commit time via full table scans over remote Parquet files incurs $\mathcal{O}(|D_W|)$ network I/O, violating streaming ingestion latency budgets. Conversely, maintaining flat in-memory exact hash maps yields zero storage I/O at commit time but incurs high memory footprint ($128\text{--}154\text{ B/class}$) and requires expensive full-table scans for hierarchical prefix rollups and retraction audits.
+
+In this paper, we first establish four formal impossibility and negative results demonstrating why native lakehouse metadata structures and approximate summaries cannot serve as sound commit-time privacy gates. Specifically, we prove that: (1) sub-linear probabilistic sketches suffer an unavoidable trade-off between semantic inversion (overestimating sketches admit novel singletons, $FN > 0$) and utility collapse (conservative fail-closed summaries have additive error $\sigma \approx N/m \gg k$, rejecting $\approx 100\%$ of compliant batches); (2) analytical Fr\'echet-Hoeffding copula lower bounds~\cite{sklar1959fonctions,frechet1951tableaux,hoeffding1940masstabinvariante} degenerate identically to zero ($\mathcal{L} \equiv 0$) in sparse quasi-identifier spaces where $\sum_{i=1}^d (1 - P(A_i)) \ge 1$; (3) 1D Morton (Z-order) bounding intervals~\cite{morton1966computer} suffer exponential dead-space inflation ($\rho \le \mathcal{O}(N \cdot 2^{-(B-1)d})$), which Aegis resolves through exact axis-aligned box refinement; and (4) negative spatial bounds soundly prove historical absence ($c_{\mathrm{hist}}^W(t) = 0$).
+
+To resolve these challenges, we present \textbf{Aegis}, an inline admission control engine that enforces commit-time $k$-anonymity with zero historical storage reads. Aegis couples a \textbf{Stage~1 Subspace Morton Void Gate}---which partitions orderable quasi-identifiers via Normalized Mutual Information (NMI) into low-dimensional cliques ($|S_j| \le 3$) over monotone generalized file bounds $[g(\min_f), g(\max_f)]$ with exact Cartesian box refinement---with an authoritative \textbf{Stage~2 Cardinality-Ordered Adaptive Prefix Trie} (\texttt{SpatialTrie}). By exploiting prefix sharing across correlated attributes, \texttt{SpatialTrie} reduces memory consumption by $45.7\%\text{--}58.0\%$ ($35.01\text{--}64.51\text{ B/class}$) over flat hash maps, keeping multi-million-row equivalence class spaces resident in CPU cache while enabling $\mathcal{O}(d)$ hierarchical prefix rollups and retraction audits. The engine is governed by optimistic concurrency control (OCC) watermark verification, an in-process commit lock, and an asymmetric state mutation protocol (\emph{Increment-After-Commit} for admissions, \emph{Decrement-Before-Commit} for deletions) that guarantees $\mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)$ across arbitrary crash states.
+
+Evaluated on real lakehouse traces (NYC TLC, UCI Diabetes, Adult Census, and Texas Inpatient PUDF) and synthetic stress archetypes on a 16-vCPU AMD EPYC server, Aegis builds in-memory indexes in $0.104\text{ s}$, evaluates 1,000-row micro-batches in $1.65\text{ ms}$ p99 ($78.8\times$ lower tail latency than burstable cloud vCPUs), sustains $5.78 \times 10^6\text{ rows/s}$ concurrent evaluation throughput ($476,000\text{ rows/s}$ end-to-end serialized ingestion throughput), and achieves 100\% state parity across a 5,000,000-row streaming soak test (50,499 total batches) spanning 199 crash restarts and 499 injected write faults.
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{The Privacy Drift Problem in Incremental Analytical Storage}
+Modern data platforms increasingly consolidate analytical workloads onto cloud data lakehouses---such as Apache Iceberg~\cite{iceberg2024spec}, Delta Lake~\cite{armbrust2020deltalake}, and embedded columnar engines like DuckDB~\cite{raasveldt2019duckdb}---that layer ACID snapshot isolation over immutable Apache Parquet~\cite{parquet2024spec} files in disaggregated object storage. When datasets containing personal records are published to secondary research schemas, epidemiological registries, or cross-organizational analytics tables, statutory frameworks mandate that no individual record can be singled out via quasi-identifying attributes. Under the HIPAA Privacy Rule (45 CFR \S 164.514 Safe Harbor and Expert Determination)~\cite{hhs2012hipaa}, GDPR Recital 26~\cite{eu2016gdpr}, and CMS cell-suppression standards~\cite{cms2020cell}, published microdata tables must satisfy syntactic equivalence-class multiplicity constraints, canonically formalized by Samarati and Sweeney as \textbf{$k$-anonymity}~\cite{samarati1998protecting,samarati2001protecting,sweeney2002kanonymity}. While statutory regulations do not prescribe the literal terminology ``$k$-anonymity'', regulatory enforcement operationalizes equivalence-class protections (e.g., CMS mandates minimum cell counts $k \ge 11$, and HIPAA requires demonstrating very small risk of individual re-identification). Every record $r$ in a published table $D$ must be indistinguishable from at least $k-1$ other records along its quasi-identifier projection $\pi_Q(r)$.
+
+Classical $k$-anonymity algorithms---including full-domain generalization (Incognito~\cite{lefevre2005incognito}), multidimensional kd-tree partitioning (Mondrian~\cite{lefevre2006mondrian}), and extensions for attribute disclosure ($\ell$-diversity~\cite{machanavajjhala2007ldiversity} and $t$-closeness~\cite{li2007tcloseness})---were designed for a \textbf{static, single-release publishing model}. Once a baseline table $D_W$ is certified as $k$-anonymous at catalog watermark $W$, it is continuously mutated in production by incremental micro-batch appends ($\Delta D^+$) and regulatory record retractions ($\Delta D^-$).
+
+We define \textbf{Privacy Drift} as the transition of a previously compliant table state $D_W$ (where $\forall t \in D_W, c_{D_W}(t) \ge k$) into a non-compliant post-commit state $D_{W+1} = (D_W \setminus \Delta D^-) \cup \Delta D^+$ containing at least one exposed equivalence class $t^*$ such that $1 \le c_{D_{W+1}}(t^*) < k$. As illustrated in Figure~\ref{fig:barrier}(b), privacy drift manifests through two distinct operational vectors:
+\begin{itemize}
+  \item \textbf{Admission Drift}: An incoming micro-batch $\Delta D^+$ contains a cohort $t^*$ whose local batch multiplicity is below the threshold ($1 \le c_{\Delta}(t^*) < k$). If $t^*$ represents a novel outlier ($c_{D_W}(t^*) = 0$, such as an 88-year-old patient in a rural ZIP code~\cite{sweeney2000simple}) or an under-saturated cohort ($c_{D_W}(t^*) + c_{\Delta}(t^*) < k$), committing $\Delta D^+$ immediately exposes the individual in cleartext Parquet storage.
+  \item \textbf{Retraction Erosion}: An equivalence class $t$ admitted at watermark $W$ with multiplicity $c_{D_W}(t) = k$ experiences $c_{\mathrm{del}}(t) \ge 1$ deletions in $\Delta D^-$, reducing its post-commit population to $k - c_{\mathrm{del}}(t) < k$ and retroactively exposing the remaining subjects.
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_aggregation_barrier_and_drift.png}
+  \caption{Contrast between (a) statistical reporting engines where an aggregation barrier absorbs estimation variance, and (b) disaggregated lakehouse microdata tables where incremental appends ($\Delta D^+$) and erasures ($\Delta D^-$) directly expose sub-$k$ cohorts to external linkage attacks.}
+  \label{fig:barrier}
+\end{figure*}
+
+\subsection{The Aggregation Barrier}
+In statistical query engines (such as Google Analytics 4 or SQL differential privacy proxies like Chorus~\cite{johnson2018towards}), raw user records remain locked behind an \textbf{Aggregation Barrier} (Table~\ref{tab:barrier_comparison} and Figure~\ref{fig:barrier}(a)). If an approximate sketch or Laplace mechanism overestimates a cohort of 47 users as 51 and releases the statistic above a threshold of $k=50$, the consumer merely observes the scalar integer 51. The underlying 47 records never cross the barrier, rendering external linkage structurally impossible~\cite{dwork2006calibrating,dwork2014algorithmic}.
+
+In contrast, publication-boundary lakehouse tables expose disaggregated, row-level microdata in cleartext Parquet files to SQL queries and data-science downloads (Figure~\ref{fig:barrier}(b)). An admission gate is a \textbf{strict binary valve}: admitting a sub-$k$ cohort permanently writes exposed quasi-identifier tuples to immutable object storage. In this regime, false negatives ($FN > 0$) create immediate regulatory non-compliance. Perturbing individual categorical attributes (e.g., randomly flipping ICD-9 diagnosis codes or ZIP prefixes via local randomized response) destroys clinical validity and referential integrity.
+
+\begin{table}[t]
+\centering
+\caption{Architectural Contrast: Aggregation Barrier vs. Microdata Gate}
+\label{tab:barrier_comparison}
+\small
+\begin{tabular}{p{2.3cm}p{2.5cm}p{2.5cm}}
+\toprule
+\textbf{Property} & \textbf{Reporting Engine} & \textbf{Microdata Gate (Aegis)} \\
+\midrule
+\textbf{Exposed Object} & Scalar aggregate metric & Row-level microdata tuple \\
+\textbf{Gating Mechanism} & Post-aggregation ($\hat{N} \ge k$) & Pre-commit ($c_W + c_{\Delta} \ge k$) \\
+\textbf{Storage Destination} & Ephemeral dashboard view & Immutable Parquet on S3 \\
+\textbf{Impact of $+4$ Noise} & Metric displays ``51'' vs ``47'' & Cleartext singleton written \\
+\textbf{External Linkage} & Zero (tuples retained) & Deterministic re-identification~\cite{sweeney2000simple,tockar2014riding} \\
+\textbf{Statutory Standard} & Bounded stat variance & Strict zero-singleton liability~\cite{hhs2012hipaa,eu2016gdpr} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Limitations of Existing Enforcement Paradigms}
+Existing mechanisms fail to prevent privacy drift in streaming lakehouses for fundamental algorithmic or systems reasons (Table~\ref{tab:paradigms}):
+\begin{enumerate}
+  \item \textbf{Post-Hoc Scheduled Batch Audits}: Running nightly Spark jobs leaves a multi-hour exposure window during which non-compliant records committed by streaming writers are live and queryable by downstream consumers.
+  \item \textbf{Commit-Time Full Table Scans (FTS)}: Executing \texttt{GROUP BY} queries before every commit requires scanning all historical Parquet files across object storage. On a 2.96-million-row NYC TLC table~\cite{nyctlc2024data}, even a local SSD scan requires $3,207.62\text{ ms}$; over S3/GCS with $50\text{--}150\text{ ms}$ HTTP \texttt{GET} latencies, commit times degrade to seconds or minutes, stalling streaming pipelines.
+  \item \textbf{Static Multidimensional Partitioning (Mondrian~\cite{lefevre2006mondrian})}: Static kd-tree cuts cannot absorb arbitrary streaming appends without re-partitioning and rewriting historical Parquet files, violating the append-only immutability model of open table formats.
+  \item \textbf{Streaming Sliding-Window Generalization (CASTLE~\cite{cao2011castle})}: Delay-constrained sliding windows buffer incoming tuples in volatile memory and dynamically widen generalization intervals. Volatile holding windows lose acknowledged data on process crash, introduce ACK-timing side-channels, and produce inconsistent schema generalizations across micro-batches.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\caption{Comparison of Commit-Time Privacy Enforcement Paradigms in Streaming Lakehouses}
+\label{tab:paradigms}
+\small
+\begin{tabularx}{\textwidth}{lcccX}
+\toprule
+\textbf{Enforcement Paradigm} & \textbf{Commit I/O} & \textbf{False Negatives ($FN$)} & \textbf{False Positives ($FP$)} & \textbf{Primary Failure Mode in Disaggregated Lakehouses} \\
+\midrule
+\textbf{Full Table Scan (\texttt{GROUP BY})} & $\mathcal{O}(|D_W|)$ & $0.0\%$ & $0.0\%$ & Prohibitive S3/Parquet scan latency ($>3\text{ s}$ local, minutes on cloud S3) \\
+\textbf{In-Memory Flat Hash Map (\texttt{AHashMap})} & \textbf{$0\text{ B}$} & $0.0\%$ & $0.0\%$ & High memory footprint ($128\text{--}154\text{ B/class}$); requires $\mathcal{O}(|D_W|)$ full scans for prefix rollups and retraction audits \\
+\textbf{1D Manifest Min/Max (MaxEnt)} & $0\text{ B}$ & $0.0\%$ & $100.0\%$ & Ignores cross-column mutual info; overestimates state space by up to $2,697\times$ \\
+\textbf{Bloom / Cuckoo / Count-Min}~\cite{bloom1970space,fan2014cuckoo,cormode2005countmin} & $0\text{ B}$ & $>0.0\%$ (Unsafe) & $0.0\%$ & One-sided hash collision overestimation admits novel singletons (Theorem~1) \\
+\textbf{Fail-Closed Summaries (Misra-Gries~\cite{ghinita2007hilbert} / LCB)} & $0\text{ B}$ & $0.0\%$ & $\approx 100.0\%$ & Additive error $\sigma = \Omega(N/m) \approx 145 \gg k=5$; estimates lower bound as zero for compliant classes \\
+\textbf{Puffin HLL++ / Theta Sketches}~\cite{heule2013hyperloglog,datasketches2023theta} & $0\text{ B}$ & $>0.0\%$ (Unsafe) & $>0.0\%$ & Theta Horvitz-Thompson std err $\sigma \approx 12.03 \gg k=5$ ($1/\theta \approx 144.8$; HLL++ $\sigma \approx 19,250$) \\
+\textbf{Fr\'echet-Hoeffding Copulas}~\cite{sklar1959fonctions,frechet1951tableaux} & $0\text{ B}$ & $0.0\%$ & $100.0\%$ & Lower bound collapses identically to $\mathcal{L} \equiv 0$ when $\sum (1 - P(A_i)) \ge 1$ (Theorem~2) \\
+\textbf{Morton Bounds Alone (Global/Subspace)}~\cite{morton1966computer} & $0\text{ B}$ & $94\%\text{--}100\%$ (No I/O) & $0.0\%$ & Dead-space inflation $\rho = \mathcal{O}(N \cdot 2^{-(B-1)d})$ permits Cartesian spoofing (Theorem~4) \\
+\textbf{Aegis Dual-Stage Spatial-Trie} & \textbf{$0\text{ B}$} & \textbf{$0.0\%$ (Proven)} & \textbf{$0.0\%$} & \textbf{Exact safety ($FN=0, FP=0$), $45.7\%\text{--}58.0\%$ memory savings ($35.01\text{--}64.51\text{ B/class}$), and $\mathcal{O}(d)$ prefix agility} \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Contributions}
+This paper makes four primary contributions:
+\begin{enumerate}
+  \item \textbf{Negative and Impossibility Results for Lakehouse Privacy Metadata ($\S 3$)}: We formulate and prove four formal theorems characterizing the fundamental failure modes of database metadata structures under $k$-anonymity admission control: \emph{Sketch Semantic Inversion and Utility Collapse} (Theorem~1), \emph{Fr\'echet-Hoeffding Copula Lower-Bound Collapse} (Theorem~2), \emph{Morton Negative-Space Soundness} (Theorem~3), and \emph{Morton Dead-Space Inflation} (Theorem~4).
+  \item \textbf{Dual-Stage Spatial-Trie Index Architecture ($\S 4$)}: Based on \emph{Subspace Projection Monotonicity} (Lemma~2), we design a two-stage evaluation engine in Rust. Stage~1 partitions orderable quasi-identifiers via Normalized Mutual Information (NMI) into low-dimensional cliques ($|S_j| \le 3$) and queries monotone generalized file bounds $[g(\min_f), g(\max_f)]$ with exact Cartesian box refinement to prove $c_{\mathrm{hist}}^W(t) = 0$. Stage~2 maintains exact equivalence-class frequencies in a cardinality-ordered adaptive prefix trie (\texttt{SpatialTrie}). Compared to exact in-memory hash maps (\texttt{AHashMap}), \texttt{SpatialTrie} reduces memory consumption by $45.7\%\text{--}58.0\%$ ($35.01\text{--}64.51\text{ B/class}$) and enables $\mathcal{O}(d)$ hierarchical prefix rollups and retraction audits.
+  \item \textbf{Crash-Safe Watermark Commit Protocol and Quarantine Lifecycle ($\S 5$)}: We formalize a correctness model (Invariants I1--I4 under Preconditions PC-1--PC-7) featuring an asymmetric state transition rule (\emph{Increment-After-Commit} for admissions, \emph{Decrement-Before-Commit} for deletions) that guarantees $\mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)$ across arbitrary process crash states (Theorem~5). We further design an AES-256-GCM encrypted quarantine store, an idempotent background reconciler that promotes delayed cohorts via deterministic content-addressed batch IDs (\texttt{release-<sha256>}), a SHA-256 hash-chained and Ed25519 digitally signed audit ledger, and active defenses against Sybil cohort stuffing and timing side-channels.
+  \item \textbf{Multi-Engine Implementation and Empirical Evaluation ($\S 6\text{--}\S 8$)}: We implement Aegis across DuckDB, Delta Lake, Oracle, and an Apache Iceberg REST Catalog proxy. On a 16-vCPU AMD EPYC server, Aegis achieves $0.104\text{ s}$ index build time on NYC TLC data, $1.65\text{ ms}$ p99 evaluation latency for 1,000-row batches ($78.8\times$ lower tail latency than burstable cloud vCPUs), $5.78 \times 10^6\text{ rows/s}$ concurrent evaluation throughput, and 100\% state parity across a 5,000,000-row soak test with 199 crash restarts and 499 injected write faults.
+\end{enumerate}
+
+\section{Preliminaries, System Model, and Threat Model}
+
+\subsection{Schema Classification, Normalization, and Write-Through Generalization}
+Let a protected publication-boundary table $D$ be defined over a relational schema $\mathcal{S} = (\mathcal{I}_{\mathrm{dir}}, Q, S_{\mathrm{sens}}, \mathcal{A}_{\mathrm{ign}})$:
+\begin{enumerate}
+  \item \textbf{Direct Identifiers ($\mathcal{I}_{\mathrm{dir}}$)}: Attributes uniquely identifying a person on their own (SSN, name, email). In \texttt{ENFORCE} mode, Aegis verifies upstream scrubbing, rejecting policies with raw PII or unkeyed hashes, and scanning candidate rows via regular expressions and Luhn checksum validators.
+  \item \textbf{Quasi-Identifiers ($Q = (q_1, \dots, q_d)$)}: Ordered tuple of $d$ attributes with domains $\mathcal{D}_1, \dots, \mathcal{D}_d$ linkable with external registries~\cite{sweeney2000simple}.
+  \item \textbf{Sensitive Attributes ($S_{\mathrm{sens}}$)} and \textbf{Ignored Metadata ($\mathcal{A}_{\mathrm{ign}}$)}: Payload attributes (ICD-9 diagnosis, balance) and operational timestamps.
+\end{enumerate}
+
+To prevent representational discrepancies, every raw value $r.q_i$ undergoes deterministic normalization and generalization:
+\begin{itemize}
+  \item \emph{Normalization ($\nu_i$)}: Canonicalizes Unicode strings via NFC, maps $-0.0 \to 0.0$, rejects \texttt{NaN}/\texttt{Inf}, and converts timestamps to UTC integers.
+  \item \emph{Generalization ($g_i$)}: Applies an optional, policy-declared Domain Generalization Hierarchy (DGH)~\cite{samarati2001protecting,sweeney2002kanonymity,fung2010privacy}---such as numeric interval binning $b_w(x) = \lfloor x / w \rfloor \cdot w$, prefix truncation (e.g., 5-digit ZIP to 3-digit prefix), or calendar truncation. For quasi-identifiers participating in Stage~1 spatial cliques, $g_i$ is required to be \textbf{monotone non-decreasing}:
+  \begin{equation}
+  \forall x, y \in \mathcal{D}_i: \quad x \le y \implies g_i(\nu_i(x)) \le g_i(\nu_i(y))
+  \label{eq:monotone}
+  \end{equation}
+  guaranteeing that file bounding intervals $[L_{f,i}', U_{f,i}'] = [g_i(\nu_i(\min_{f,i})), g_i(\nu_i(\max_{f,i}))]$ soundly encompass all generalized records in the file (Precondition PC-7). Categorical attributes with arbitrary discrete value mappings are handled directly by Stage~2.
+\end{itemize}
+
+The class key of row $r$ is $g(r) = (g_1(\nu_1(r.q_1)), \dots, g_d(\nu_d(r.q_d))) \in \Omega_Q$. Under the \textbf{Write-Through Principle (Precondition PC-3)}, the values written to durable storage in the protected table are the exact normalized and generalized values $g(r)$ evaluated by the gate. Checking generalized values while writing raw ungeneralized values to storage would allow an adversary to bypass $k$-anonymity by reading raw columns directly.
+
+\textbf{Snapshot Differencing, Operational Workloads, and Publication Boundary Scope}:
+Aegis functions as an inline admission gate guaranteeing \textbf{per-snapshot $k$-anonymity} for every committed table state $D_W$.
+\begin{enumerate}
+  \item \emph{Lakehouse Operations (\texttt{UPDATE}, \texttt{MERGE}, and \texttt{OPTIMIZE})}: Standard lakehouse operations are fully supported within this transactional model. An \texttt{UPDATE} or \texttt{MERGE} operation is evaluated as an atomic composite pair: a retraction of the old tuple representation (Step I Decrement-Before-Commit) followed by an admission evaluation of the updated tuple (Step H Increment-After-Commit). Physical file rewrites (\texttt{OPTIMIZE}, compaction, or clustering) are idempotent metadata reorganizations: because they preserve row content, they alter file bounding boxes in Stage~1 but leave Stage~2 equivalence-class counts and watermark sequence counters strictly unchanged.
+  \item \emph{Publication Boundary Scope and Differential Attacks}: If an external adversary possessed continuous, real-time read access to raw lakehouse transaction feeds (e.g., Iceberg commit manifests or Delta CDF logs) at single-micro-batch granularity, computing consecutive differences $\Delta D_W = D_W \setminus D_{W-1}$ could isolate admitted cohorts. In production deployments, publication-boundary tables decouple internal real-time streaming admission from external release cadences: while Aegis guarantees that every committed snapshot $D_W$ is $k$-anonymous in its entirety, external secondary researchers query vacuumed, coalesced periodic releases (or query views with release coalescing) rather than observing raw per-micro-batch transaction feeds.
+\end{enumerate}
+
+\subsection{Subject Multiplicity Models: ENTITY vs. EVENT}
+A subtle flaw in naive streaming $k$-anonymity implementations is conflating \emph{row multiplicity} with \emph{person multiplicity}. If a single patient with a rare demographic profile visits a clinic $k=5$ times within a micro-batch, counting rows would compute $c_{\Delta}(t) = 5 \ge k$ and admit all 5 records---exposing a single individual across 5 rows. Aegis formalizes two counting models:
+\begin{enumerate}
+  \item \textbf{\texttt{ENTITY} Subject Model (Default with pseudonymous token)}: Each row carries a pseudonymous subject key $e(r)$ (hashed internally via XXH3 to a 128-bit identifier, where collision probability across $10^9$ entities is $< 10^{-20}$). Under \texttt{ENTITY} mode, \texttt{EntityBookkeeper} tracks $(\mathrm{entity\_id}, \mathrm{leaf\_id}) \to \mathrm{count}$, so memory consumption scales with the number of distinct $(\mathrm{entity}, \mathrm{class})$ pairs rather than scalar class counts alone. Historical multiplicity counts distinct entities:
+\begin{equation}
+  c_{\mathrm{hist}}^W(t) = \left| \left\{ e(r) \;\middle|\; r \in D_W \land g(r) = t \right\} \right|
+  \end{equation}
+  Given candidate subset $A \subseteq B$, the incremental contribution is the count of new entities not already counted in class $t$ of $D_W$:
+  \begin{equation}
+  c_{\mathrm{adm}}(t) = \left| \left\{ e(r) \mid r \in A \land g(r) = t \right\} \setminus \left\{ e(r') \mid r' \in D_W \land g(r') = t \right\} \right|
+  \end{equation}
+  \item \textbf{\texttt{EVENT} Subject Model (Requires explicit attestation)}: Evaluates raw row count $c_{\mathrm{hist}}^W(t) = |\{r \in D_W \mid g(r) = t\}|$ and $c_{\mathrm{adm}}(t) = |\{r \in A \mid g(r) = t\}|$ when records represent independent non-linkable transactions.
+\end{enumerate}
+
+\subsection{Formal Correctness Model: Invariants I1--I4 and Preconditions PC-1--PC-7}
+Let $D_W$ denote the committed table state at storage watermark $W$. Aegis enforces four system invariants:
+\begin{itemize}
+  \item \textbf{Invariant I1 (Admission Safety)}: For every candidate batch $B$ evaluated at watermark $W$ whose admitted partition $A \subseteq B$ is committed as version $W+1$:
+  \begin{equation}
+  \forall t \in \{ g(r) \mid r \in A \}: \quad c_{\mathrm{hist}}^W(t) + c_{\mathrm{adm}}(t) \ge k
+  \end{equation}
+  \item \textbf{Invariant I2 (Trie Lower-Bound Safety)}: At every point in real time---including immediately following an arbitrary OS crash, power loss, or storage write failure---the in-memory Stage~2 count $\mathrm{trie\_count}(t)$ never overestimates the durable storage count:
+  \begin{equation}
+  \forall t \in \Omega_Q: \quad \mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)
+  \end{equation}
+  \item \textbf{Invariant I3 (Bounded Erosion Detection)}: Any deletion $\Delta D^-$ reducing a class below $k$ is deterministically detected and logged to a SHA-256 and Ed25519 audit ledger within a bounded detection interval (synchronously upon \texttt{retract()} execution, or within a configurable audit window $T_{\mathrm{audit}}$ during background reconciler passes).
+  \item \textbf{Invariant I4 (Fail-Closed Operation)}: When evaluation cannot soundly proceed under Preconditions PC-1--PC-7, zero records are committed; batches divert to an encrypted spool.
+\end{itemize}
+
+\textbf{Retraction Erosion Remediation and False-Positive Semantics}: In clinical trials and healthcare registries, automatically cascade-deleting the remaining $k-1$ innocent rows when one subject retracts consent creates silent data corruption and destroys longitudinal cohort integrity. Instead, Aegis surfaces the tamper-evident audit alert to data stewards, who can selectively re-generalize, suppress, or replenish the cohort via administrative intervention.
+\emph{Precision on False Positives ($FP$)}: In normal steady-state operation under PC-1--PC-7, Aegis guarantees $FP = 0.0\%$. In the rare event of an ungraceful crash prior to snapshot flush, Theorem~5's asymmetric mutation guarantees undercounting ($\mathrm{trie\_count} \le c_{\mathrm{hist}}$). This undercount is strictly fail-closed: it may induce temporary, transient false quarantines for borderline classes until the next watermark advance or reconciliation pass restores exact counts, but it strictly prevents false admissions ($FN = 0$).
+
+Invariant I1 holds provably if and only if Preconditions \textbf{PC-1 through PC-7} (Table~\ref{tab:preconditions}) are maintained.
+
+\begin{table}[t]
+\centering
+\caption{Explicit Correctness Preconditions and Controls}
+\label{tab:preconditions}
+\small
+\begin{tabular}{lp{5.2cm}}
+\toprule
+\textbf{ID} & \textbf{Formal Precondition \& Enforcement Mechanism} \\
+\midrule
+\textbf{PC-1} & Exclusive IAM/ACL write grants ensure all writes pass through Aegis (\texttt{AEG-ENF-001..004}). \\
+\textbf{PC-2} & $\mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)$ via Increment-After-Commit and Decrement-Before-Commit (\texttt{AEG-CON-002}). \\
+\textbf{PC-3} & Write-Through: Stored values in $D_W$ match evaluated generalized representation $g(r)$ (\texttt{AEG-NRM-006}). \\
+\textbf{PC-4} & Normalization $\nu$ and generalization $g$ are deterministic across stream evaluation (\texttt{AEG-NRM-001..007}). \\
+\textbf{PC-5} & In-memory trie, snapshots, and stream share pinned policy SHA-256 digest (\texttt{AEG-POL-007}). \\
+\textbf{PC-6} & Bijective dictionary encoding ensures collision-free class keys without lossy OOV bins (\texttt{AEG-IDX-002..004}). \\
+\textbf{PC-7} & Monotone $g_i$ ensures spatial bounds $[g(\min_f), g(\max_f)]$ strictly over-cover all rows (\texttt{AEG-SPA-004..006}). \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Threat Model and Scope Boundaries}
+We consider six adversarial and operational threat sources:
+\begin{itemize}
+  \item \textbf{\texttt{ADV-1} (External Record Linker)}: Possesses read access to published table $D_W$ and auxiliary public datasets~\cite{sweeney2000simple,tockar2014riding}. Neutralized by Invariant I1 ($c \ge k$).
+  \item \textbf{\texttt{ADV-2} (Sybil Stuffer)}: Attempts to force premature release of a target singleton $t^*$ by injecting $k-1$ synthetic decoy records. Mitigated by provenance diversity ($\ge M_{\mathrm{prov}}$ distinct authenticated sources) and sliding-window per-source burst rate-limiting.
+  \item \textbf{\texttt{ADV-3} (Timing Observer)}: Submits probe batches to infer whether $t^*$ exists in $D_W$ by observing latency differences between Stage~1 rejections and Stage~2 lookups. Mitigated by constant-time response floors.
+  \item \textbf{\texttt{ADV-4} (Storage Insider)}: Attempts to tamper with quarantined rows or snapshots on disk. Mitigated by AES-256-GCM encryption and Ed25519-signed audit ledgers.
+  \item \textbf{\texttt{ADV-5} (Bypass Writer)} and \textbf{\texttt{FAIL-1} (Upstream Scrubbing Failure)}: Mitigated by storage ACLs, watermark gap detection, and inline PII regex/Luhn scrubbing.
+\end{itemize}
+
+\textbf{Scope Boundaries}: Aegis enforces syntactic $k$-anonymity on publication-boundary tables. Known theoretical limits of $k$-anonymity---specifically homogeneity attacks where all $k$ members share an identical sensitive attribute value (addressed by $\ell$-diversity~\cite{machanavajjhala2007ldiversity} and $t$-closeness~\cite{li2007tcloseness}) and cross-table composition attacks~\cite{ganta2008composition}---are explicit scope boundaries of single-table relational admission control.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig2_metadata_impossibility_regimes.png}
+  \caption{Mathematical failure regimes of native lakehouse metadata across 2.37M NYC TLC records: (a) Theorem~1 Frequency sketch collision noise and Theta sketch discretization quantum ($1/\theta \approx 144.8 \gg k=5$, with $\mathrm{Var}(\hat{c}) \approx 144.8$) causing false admissions ($\mathrm{FN} > 0$); (b) Theorem~2 Fr\'echet-Hoeffding lower-bound collapse ($\mathcal{L} \equiv 0$ for all $d \ge 2$); and (c) Theorem~4 Morton 1D dead-space inflation permitting Cartesian spoofs $x^*$.}
+  \label{fig:impossibility}
+\end{figure*}
+
+\section{Theoretical Foundations and Impossibility Results for Metadata-Only Gating}
+
+\subsection{Failure of 1D Manifest Bounds Under Cross-Column Correlation}
+Apache Iceberg manifests and Parquet footers store per-column bounds $[L_i, U_i]$ and distinct counts $D_i = \mathrm{NDV}(q_i)$. Under an information-theoretic Maximum Entropy (MaxEnt) independence assumption, the estimated active classes in a file of $N$ rows is bounded by Cartesian spans $V = \prod_{i=1}^d (U_i - L_i + 1)$ and distinct counts $D_{\mathrm{joint}} = \prod_{i=1}^d D_i$, yielding average multiplicity:
+\begin{equation}
+\hat{k}_{\mathrm{MaxEnt}} = \frac{N}{\min(V, D_{\mathrm{joint}})}
+\label{eq:maxent}
+\end{equation}
+In real datasets, quasi-identifiers exhibit strong mutual information $I(q_i; q_j) > 0$ (e.g., education and age in census data~\cite{becker1996adult}, pickup and drop-off zones in taxi logs~\cite{nyctlc2024data}). True active support $M_{\mathrm{exact}}$ satisfies $M_{\mathrm{exact}} \ll \prod D_i$. On 32,561 UCI Adult Census records, Cartesian multiplication overestimated occupied cells by \textbf{$2,697\times$}, depressing $\hat{k}_{\mathrm{MaxEnt}}$ to $0.05\text{--}0.12 \ll k=5$ and causing a \textbf{100.0\% False Positive rejection rate} across all compliant batches. Furthermore, Eq.~\ref{eq:maxent} inherently estimates \emph{mean} rather than \emph{minimum} equivalence class multiplicity, making it structurally incapable of certifying worst-case compliance ($\min_{t} c_{\mathrm{hist}}(t) \ge k$).
+
+\subsection{Theorem 1: Inadmissibility of Sub-Linear Probabilistic Sketches and Utility Collapse}
+\begin{theorem}[Sketch Incompatibility, Semantic Inversion, and Utility Collapse]
+Let $\mathcal{S}$ be any sub-linear summary of size $m \ll |U|$ bits or registers with collision probability $\epsilon > 0$ or cardinality estimation standard error $\sigma > 0$. When deployed as an admission gate for incoming batches where local batch multiplicity $c_{\mathrm{adm}}(t) < k$:
+\begin{enumerate}
+  \item Any unbiased or overestimating estimator (Bloom, Cuckoo, Count-Min, or raw Theta Horvitz-Thompson) incurs a strictly positive probability of compliance false negatives ($P(\mathrm{FN}_{\mathrm{gate}}) > 0$), admitting illegal singletons.
+  \item Any strictly underestimating or conservative lower-confidence estimator (Misra-Gries~\cite{ghinita2007hilbert} or Theta lower confidence bound $\hat{c} - z_{\delta}\sigma$) avoids false negatives ($FN = 0$) but suffers additive error $\sigma = \Omega(N/m) \gg k$, forcing the lower bound to zero for almost all compliant classes and collapsing utility ($FP \approx 100\%$).
+\end{enumerate}
+Consequently, any summary capable of sound admission control ($FN = 0$) without utility collapse ($FP < 1$) requires memory scaling with the active support $\Omega(|U|)$.
+\end{theorem}
+\begin{proof}
+Consider a candidate singleton $r^* \in B$ with $g(r^*) = t^*$, batch multiplicity $c_{\mathrm{adm}}(t^*) = 1$, and true historical count $c_{\mathrm{hist}}^W(t^*) = 0$. For $k \ge 2$, post-commit count is $0 + 1 = 1 < k$, violating Invariant I1.
+\begin{enumerate}
+  \item \emph{Membership Filters (Bloom~\cite{bloom1970space} and Cuckoo~\cite{fan2014cuckoo})}: Filter semantics are \textbf{inverted}: a false positive on historical membership authorizes admission. For a Bloom filter with $m$ bits, $n$ historical classes, and $h$ hashes, or a Cuckoo filter with $b$-slot buckets and $f$-bit fingerprints:
+  \begin{equation}
+  \begin{aligned}
+  P(\mathrm{FN}_{\mathrm{gate}}) &= P(\mathrm{FP}_{\mathrm{Bloom}}) \approx \left(1 - e^{-hn/m}\right)^h > 0, \\
+  P(\mathrm{FN}_{\mathrm{gate}}) &= P(\mathrm{FP}_{\mathrm{Cuckoo}}) \approx 1 - \left(1 - 2^{-f}\right)^{2b} \approx \frac{2b}{2^f} > 0
+  \end{aligned}
+  \end{equation}
+  \item \emph{Frequency Sketches (Count-Min~\cite{cormode2005countmin})}: Count-Min sketches exhibit strictly one-sided overestimation: $\hat{c}(t^*) \ge c_{\mathrm{hist}}^W(t^*) = 0$. Overestimation is precisely the unsafe direction that violates Precondition PC-2.
+  \item \emph{Cardinality Intersection Sketches (HLL++~\cite{flajolet2007hyperloglog,heule2013hyperloglog} and Theta Sketches~\cite{datasketches2023theta})}: Native lakehouse metadata (e.g., Apache Iceberg Puffin blobs) stores sketches strictly per individual column for 1D NDV estimation. Such 1D sketches cannot answer joint multi-attribute equivalence class queries without assuming attribute independence (MaxEnt) or computing copula lower bounds, both of which collapse (Theorems~1 \& 2). Even if table metadata were hypothetically extended to maintain sketches over composite tuples $\pi_Q(r)$ or compute set intersections over record-ID sketches, variance and discretization destroy correctness. For inclusion-exclusion sketches (such as HyperLogLog++), estimating intersection size via $|A \cap B| = |A| + |B| - |A \cup B|$ propagates union variance into the estimate: $\sigma(\widehat{|A \cap B|}) \approx \frac{1.04}{\sqrt{m}} \cdot |A \cup B| \approx 19,250\text{ records}$, swamping sub-$k$ thresholds. For sampled set-intersection sketches (such as Theta sketches) with native hash key sampling rate $\theta = m / |A \cup B|$, let $A$ denote the historical dataset row identifiers ($|A| = 2,371,699$) and let $B$ denote candidate cohort matching predicates ($|A \cup B| \approx |A|$). For an under-threshold cohort with $c_{\mathrm{hist}}^W(t^*) = 1$ and $c_{\mathrm{adm}}(t^*) = 1$ ($c_{\mathrm{total}} = 2 < k=5$), with $m = 16,384$ registers ($\theta \approx 6.91 \times 10^{-3} < 1/k$), whenever a sampled hash key survives into $S_A \cap S_B$, the Horvitz-Thompson estimator scales it to:
+  \begin{equation}
+  \widehat{|A \cap B|} = \frac{1}{\theta} = \frac{2,371,699}{16,384} \approx 144.8\text{ records} \gg k = 5
+  \end{equation}
+  causing an immediate false admission ($P(\mathrm{FN}_{\mathrm{gate}}) \ge \theta > 0$). Across a micro-batch containing hundreds of sparse cohorts, the probability of at least one illegal admission approaches $1 - (1-\theta)^{|B_{\mathrm{sparse}}|} \approx 97\%$ (Figure~\ref{fig:impossibility}(a)).
+  \item \emph{Conservative Lower Bounds and Frequency Summaries (Misra-Gries~\cite{ghinita2007hilbert} and Theta LCB)}: A summary can achieve fail-closed soundness ($FN = 0$) only by estimating a conservative lower confidence bound $\hat{c}_{\mathrm{LCB}} = \max(0, \hat{c} - z_{\delta}\sigma)$ or by employing an underestimating deterministic frequency summary such as Misra-Gries~\cite{ghinita2007hilbert}. However, for stream size $N$ and summary capacity $m$ counters, Misra-Gries incurs additive error $\epsilon = N / (m + 1)$. For $N = 2.37\times 10^6$ and $m = 16,384$, $\epsilon \approx 145 \gg k = 5$. Because $\hat{c}_{\mathrm{LCB}} \le \max(0, c - 145)$, any compliant class with true frequency $k \le c_{\mathrm{hist}}(t) < 145$ is estimated as 0, rejecting nearly all legitimate batches ($FP \approx 100\%$). Proving $c_{\mathrm{hist}}(t) \ge k$ without false negatives thus fundamentally requires $\Omega(|U|)$ distinct counters.
+\end{enumerate}
+\end{proof}
+
+\subsection{Theorem 2: Fr\'echet-Hoeffding Copula Lower-Bound Degeneracy}
+Database catalogs store 1D marginal selectivities $P(A_i) = c_{\mathrm{hist}}^W(q_i = t_i) / |D_W|$. By Sklar's Theorem~\cite{sklar1959fonctions} and the Fr\'echet-Hoeffding inequality~\cite{frechet1951tableaux,hoeffding1940masstabinvariante}, the joint selectivity lower bound is:
+\begin{equation}
+\mathcal{L}(t) = \max\left(0, \; \sum_{i=1}^d P(A_i) - (d - 1)\right)
+\end{equation}
+
+\begin{theorem}[Copula Lower-Bound Zero-Degeneracy]
+Let $\delta_i = 1 - P(A_i)$ denote the marginal deficit along dimension $i$. The Fr\'echet-Hoeffding / Fr\'echet-Bonferroni lower bound satisfies $\mathcal{L}(t) \equiv 0$ if and only if $\sum_{i=1}^d \delta_i \ge 1$.
+\end{theorem}
+\begin{proof}
+Substituting $P(A_i) = 1 - \delta_i$:
+\begin{equation}
+\sum_{i=1}^d P(A_i) - (d - 1) = \sum_{i=1}^d (1 - \delta_i) - d + 1 = 1 - \sum_{i=1}^d \delta_i
+\end{equation}
+Applying $\max(0, \cdot)$ gives $\mathcal{L}(t) = \max\left(0, 1 - \sum_{i=1}^d \delta_i\right)$, which equals $0$ if and only if $\sum_{i=1}^d \delta_i \ge 1$. For any two dimensions with $P(A_i) \le 0.5$ and $P(A_j) \le 0.5$, $\delta_i + \delta_j \ge 1.0$, collapsing $\mathcal{L}(t) \equiv 0$ universally (Figure~\ref{fig:impossibility}(b)). (Remark: While $W(\mathbf{u}) = \max(0, \sum u_i - d + 1)$ is a copula strictly for $d = 2$, it is a universally valid and sharp lower bound on joint event probability via the Fr\'echet-Bonferroni inequality for all $d \ge 2$).
+\end{proof}
+
+\subsection{Theorems 3 \& 4: Morton Negative-Space Soundness and Dead-Space Inflation}
+Let $\phi_i: \mathcal{D}_i \to \{0, \dots, 2^B - 1\}$ quantize dimension $i$. The Morton bit-interleaving operator $Z: \{0, \dots, 2^B - 1\}^d \to \{0, \dots, 2^{dB} - 1\}$ is:
+\begin{equation}
+Z(\mathbf{q}) = \sum_{j=0}^{B-1} \sum_{i=1}^d \mathrm{bit}_j(\phi_i(q_i)) \cdot 2^{j \cdot d + (i - 1)}
+\end{equation}
+Let each file $f \in \mathcal{F}$ span 1D interval $I_f = [Z_{\min}(f), Z_{\max}(f)]$. Let $\Omega_{\mathrm{occ}} = \bigcup_{f \in \mathcal{F}} I_f$ and $\mathcal{V} = \{0, \dots, 2^{dB}-1\} \setminus \Omega_{\mathrm{occ}}$ denote the \textbf{Spatial Void}.
+
+\begin{theorem}[Soundness of Negative Morton Space]
+If an incoming class $t$ satisfies $Z(t) \in \mathcal{V}$, then $c_{\mathrm{hist}}^W(t) \equiv 0$ deterministically.
+\end{theorem}
+\begin{proof}
+Assume for contradiction $c_{\mathrm{hist}}^W(t) > 0$. There exists record $r' \in D_W$ with $g(r') = t$. Record $r'$ resides in some committed file $f^* \in \mathcal{F}$. By definition of bounding interval $I_{f^*}$:
+\begin{equation}
+Z_{\min}(f^*) \le Z(g(r')) = Z(t) \le Z_{\max}(f^*)
+\end{equation}
+Thus $Z(t) \in I_{f^*} \subseteq \Omega_{\mathrm{occ}}$, directly contradicting $Z(t) \in \mathcal{V}$. Therefore, $c_{\mathrm{hist}}^W(t) \equiv 0$.
+\end{proof}
+
+\begin{lemma}[Coordinate Monotonicity of Morton Encoding]
+Under the product partial order, if $\mathbf{a} \preceq \mathbf{b}$, then $Z(\mathbf{a}) \le Z(\mathbf{b})$. For file $f$ with per-column generalized bounds $\mathbf{L}_f', \mathbf{U}_f'$, $Z(\mathbf{L}_f') \le \min_{r \in f} Z(g(r)) \le \max_{r \in f} Z(g(r)) \le Z(\mathbf{U}_f')$, bounding every record without scanning. (Crucially, $Z$ is not an order isomorphism: $Z(\mathbf{a}) \le Z(\mathbf{x}) \le Z(\mathbf{b}) \not\implies \mathbf{a} \preceq \mathbf{x} \preceq \mathbf{b}$, explaining the emergence of Cartesian spoofs in Theorem~4).
+\end{lemma}
+\begin{proof}
+Let $\mathbf{a}, \mathbf{b} \in \{0, \dots, 2^B - 1\}^d$ satisfy $\mathbf{a} \preceq \mathbf{b}$ ($a_i \le b_i$ for all $1 \le i \le d$). If $\mathbf{a} = \mathbf{b}$, $Z(\mathbf{a}) = Z(\mathbf{b})$. Otherwise, consider the highest bit position $j^* \in \{0, \dots, B-1\}$ (from MSB down) where $\mathbf{a}$ and $\mathbf{b}$ differ. Let dimension $i^* \in \{1, \dots, d\}$ maximize the interleaved position $k^* = j^* \cdot d + (i^* - 1)$ among all differing dimensions at level $j^*$. Because $a_{i^*} \le b_{i^*}$, the $j^*$-th bit of $a_{i^*}$ must be $0$ and that of $b_{i^*}$ must be $1$. In the interleaved representation $Z$, all bit positions $k > k^*$ are identical between $Z(\mathbf{a})$ and $Z(\mathbf{b})$, while at position $k^*$, $Z(\mathbf{a})$ has bit $0$ and $Z(\mathbf{b})$ has bit $1$. Therefore, $Z(\mathbf{a}) < Z(\mathbf{b})$. Since every record $r \in f$ satisfies $\mathbf{L}_f' \preceq g(r) \preceq \mathbf{U}_f'$, monotonicity ensures $Z(\mathbf{L}_f') \le Z(g(r)) \le Z(\mathbf{U}_f')$.
+\end{proof}
+
+\begin{theorem}[Exponential Dead-Space Inflation]
+In discretized space $\Omega_B$, let file $f$ contain $N$ records spanning from origin $\mathbf{0}$ across the most significant dyadic boundary. The 1D Morton interval span satisfies $|I_f| \ge 2^{(B-1)d} + 1$, and occupied density decays exponentially as:
+\begin{equation}
+\rho = \frac{|\{Z(g(r)) \mid r \in f\}|}{|I_f|} \le \frac{N}{2^{(B-1)d} + 1} = \mathcal{O}\left(N \cdot 2^{-(B-1)d}\right)
+\end{equation}
+\end{theorem}
+\begin{proof}
+Setting the most significant bit ($j = B-1$) of dimension $m \ge 1$ adds $2^{(B-1)d + (m-1)} \ge 2^{(B-1)d}$. With $Z_{\min}(f) = 0$, the interval span satisfies:
+\begin{equation}
+|I_f| = Z_{\max}(f) - Z_{\min}(f) + 1 \ge 2^{(B-1)d} + 1
+\end{equation}
+Dividing $N$ by $|I_f|$ proves exponential density decay $\mathcal{O}(N \cdot 2^{-(B-1)d})$. More generally, whenever a file's bounding interval spans across any order-$B$ dyadic boundary (flipping the most significant differing bit of any coordinate from $0$ to $1$), the 1D span satisfies $|I_f| \ge 2^{(B-1)d}(1 - \frac{1}{2^d - 1}) = \Omega(2^{(B-1)d})$, ensuring that exponential dead space emerges across all high-order partitioning boundaries regardless of whether $\mathbf{0} \in f$.
+\end{proof}
+
+\textbf{Cartesian Spoof Vulnerability and Two-Step Exact Refinement}: For $B=16$ and $d=7$, $2^{(B-1)d} = 2^{105} \approx 4.05 \times 10^{31}$. Synthetic combinations of common marginal values from disconnected clusters (\emph{Cartesian spoofs}) land inside 1D intervals with 94\%--100\% slip rate (Figure~\ref{fig:impossibility}(c)).
+\emph{Aegis Resolution}: Aegis eliminates this vulnerability through \textbf{two-step refinement} ($\S 4.2$). The Morton interval $[Z(\mathbf{L}'), Z(\mathbf{U}')]$ is used strictly as a fast candidate file filter; candidate matches must then pass \textbf{Step 4 Exact Axis-Aligned Box Refinement}:
+\begin{equation}
+\mathbf{x} \in \prod_{i=1}^d [L_{f,i}', U_{f,i}'] \iff \forall i \in \{1, \dots, d\}: L_{f,i}' \le g_i(\nu_i(x_i)) \le U_{f,i}'
+\end{equation}
+If $\mathbf{x}$ falls outside the bounding box for even a single coordinate, it is soundly eliminated. Points falling within overlapping file boxes are then authoritatively verified by Stage~2's exact prefix trie, completely eliminating Cartesian spoof slips ($0.0\%$ slip rate).
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_aegis_dual_stage_architecture.png}
+  \caption{Aegis dual-stage spatial-trie architecture and normative commit protocol (Steps A through I).}
+  \label{fig:arch}
+\end{figure*}
+
+\section{Dual-Stage Spatial-Trie Index Architecture}
+The negative results of Section~3 dictate our architectural principle: \textbf{spatial bounding structures soundly prove historical absence ($c_{\mathrm{hist}}^W(t) = 0$), whereas only an exact index can authorize admission when $c_{\mathrm{adm}}(t) < k$}. Aegis realizes this via a two-stage in-memory architecture (Figure~\ref{fig:arch}).
+
+\subsection{Lemma 2: Subspace Monotonicity and NMI Cliques}
+Aegis decomposes the orderable quasi-identifier attributes $Q_{\mathrm{ord}} \subseteq Q$ into low-dimensional subspaces using Normalized Mutual Information (NMI):
+\begin{equation}
+\mathrm{NMI}(q_u, q_v) = \frac{2 \cdot I(q_u; q_v)}{H(q_u) + H(q_v)}
+\end{equation}
+and executes a greedy partition grouping highly correlated orderable attributes into cliques $\mathcal{C} = \{S_1, \dots, S_m\}$ with $|S_j| \le 3$.
+
+\begin{lemma}[Subspace Projection Monotonicity]
+For any $S \subseteq Q$ and $t \in \Omega_Q$, let $\pi_S(t)$ denote coordinate projection onto $S$. At watermark $W$:
+\begin{equation}
+c_{\mathrm{hist}, Q}^W(t) \le c_{\mathrm{hist}, S}^W(\pi_S(t))
+\end{equation}
+Consequently, if $c_{\mathrm{hist}, S_j}^W(\pi_{S_j}(t)) = 0$ for any clique $S_j \in \mathcal{C}$, then $c_{\mathrm{hist}, Q}^W(t) \equiv 0$ strictly.
+\end{lemma}
+\begin{proof}
+For table $D_W$, let $M_Q(t) = \{r \in D_W \mid \pi_Q(g(r)) = t\}$ and $M_{S_j}(t) = \{r \in D_W \mid \pi_{S_j}(g(r)) = \pi_{S_j}(t)\}$. For every $r \in M_Q(t)$, equality on all coordinates $q \in Q$ implies equality on subset $q \in S_j$, so $r \in M_{S_j}(t)$. Thus $M_Q(t) \subseteq M_{S_j}(t)$. Set inclusion preserves cardinality under both \texttt{EVENT} and \texttt{ENTITY} models. Multiplicities are non-negative, so a zero on any clique implies $c_{\mathrm{hist}, Q}^W(t) = 0$.
+\end{proof}
+
+\subsection{Stage 1: Subspace Morton Void Gate}
+Operating on numeric and discrete ordered quasi-identifiers, Stage~1 applies monotone generalization $[L_{f,i}', U_{f,i}'] = [g_i(\nu_i(\min_{f,i})), g_i(\nu_i(\max_{f,i}))]$ (Eq.~\ref{eq:monotone}) and indexes 16-bit Morton intervals $[Z(\mathbf{L}'), Z(\mathbf{U}')]$ using an augmented prefix-maximum array \texttt{max\_end}. By the monotonicity of $g_i$ (Precondition PC-7), every record $r \in f$ satisfies $g_i(\nu_i(r.q_i)) \in [L_{f,i}', U_{f,i}']$, ensuring strict over-coverage. When evaluating candidate class $t$:
+\begin{enumerate}
+  \item \emph{Morton Filter}: Binary search on \texttt{starts} finds candidate file boxes covering $z_j = Z(\pi_{S_j}(t))$, pruning where $\mathtt{max\_end}[i] < z_j$.
+  \item \emph{Cartesian Refinement}: For each candidate box, Stage~1 tests exact coordinate containment: $\forall i \in S_j, L_{f,i}' \le t_i \le U_{f,i}'$. If zero boxes contain $\pi_{S_j}(t)$ for any clique $S_j$, Stage~1 returns a proven zero ($c_{\mathrm{hist}}^W(t) \equiv 0$).
+\end{enumerate}
+
+\textbf{Empirical Impact of Physical File Layout (Clustered vs. Unclustered Writes)}:
+The void-proving effectiveness of Stage~1 depends directly on the tightness of file bounding boxes. In our benchmarks:
+\begin{itemize}
+  \item \emph{Unclustered / Time-Ordered Ingestion}: When incoming records arrive in arbitrary order, each row group spans wide coordinate intervals ($[\min, \max]$ spans almost the full domain). Consequently, bounding boxes overlap heavily, and Stage~1 void proofs drop to $0.0\%$. In this scenario, Stage~1 safely passes all candidate rows to Stage~2 without false rejections ($FN = 0$).
+  \item \emph{Clustered / Z-Ordered Ingestion (\texttt{OPTIMIZE ZORDER})}: When data files are clustered or sorted along quasi-identifier dimensions (standard practice in Delta Lake~\cite{armbrust2020deltalake} and Iceberg~\cite{iceberg2024spec}), row-group bounding boxes become tight and disjoint. In this regime, Stage~1 achieves a \textbf{$100.0\%$ knockout rate} on out-of-domain and void queries, completely bypassing Stage~2 with zero in-memory trie touches.
+\end{itemize}
+
+\subsection{Stage 2: Cardinality-Ordered Adaptive Prefix Trie}
+Stage~2 maintains exact multiplicities $c_{\mathrm{hist}}^W(t)$ in a cardinality-ordered adaptive prefix trie, termed conceptually as \texttt{SpatialTrie} and implemented in the release engine as the Rust struct \texttt{Trie} (\texttt{crates/aegis-core/src/trie.rs}). Table~\ref{tab:stage2_comp} presents algorithmic properties and Criterion benchmark measurements (\texttt{crates/aegis-core/benches/stage2.rs}) comparing the trie against an un-shared tuple-keyed hash map model ($64\text{ B}$ bucket/overhead $+ 8d\text{ B}$ key $+ 8\text{ B}$ count $= 128.0\text{ B/class}$ for $d=7$).
+
+\begin{table}[t]
+\centering
+\caption{Stage 2 Index Structure Comparison (\texttt{crates/aegis-core/benches/stage2.rs} and Real Datasets)}
+\label{tab:stage2_comp}
+\small
+\begin{tabular}{p{2.3cm}p{2.4cm}p{2.5cm}}
+\toprule
+\textbf{Property} & \textbf{Flat Tuple Hash Map} & \textbf{Adaptive Prefix Trie} \\
+\midrule
+\textbf{Point Lookup} & $\mathcal{O}(1)$ (\textbf{$18.04\text{ ns}$}) & $\mathcal{O}(d)$ ($21.56\text{ ns}$) \\
+\textbf{Prefix Sharing} & 0\% ($d$-tuple/key) & \textbf{$3.30\times$ node compression} \\
+\textbf{Memory (NYC TLC 150k)} & $12.56\text{ MB}$ ($153.7\text{ B/class}$) & \textbf{$5.27\text{ MB}$} ($64.51\text{ B/class}$, $0.42\times$) \\
+\textbf{Memory (NYC TLC 2.96M)} & $71.48\text{ MB}$ ($128.0\text{ B/class}$) & \textbf{$18.64\text{ MB}$} ($35.01\text{ B/class}$, $0.26\times$) \\
+\textbf{Small-Deg Node} & Load factor slack & \textbf{\texttt{Node::Small} ($\le 32$ keys)} \\
+\textbf{Retraction Audit} & $\mathcal{O}(|U|)$ full scan & \textbf{$\mathcal{O}(|V_{\mathrm{sub}}|)$ subtree pruning} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Ascending Cardinality Level Ordering}: Dimensions are permuted by domain cardinality:
+\begin{equation}
+\mathrm{NDV}(q_{\pi(1)}) \le \mathrm{NDV}(q_{\pi(2)}) \le \dots \le \mathrm{NDV}(q_{\pi(d)})
+\end{equation}
+On NYC TLC, placing low-cardinality attributes at the top levels bounds depth-3 fanout to 180 nodes---a $377\times$ reduction that shrinks total trie nodes by 40\%--55\%.
+
+\textbf{Degree-Adaptive Node Layout}: Inspired by Adaptive Radix Trees (ART)~\cite{leis2013art}, internal nodes dynamically adapt their physical representation:
+\begin{itemize}
+  \item \textbf{\texttt{Node::Small} ($\mathrm{deg}(v) \le 32$)}: Contiguous parallel vectors \texttt{keys: Vec<u32>} and \texttt{children: Vec<u32>} queried via binary search.
+  \item \textbf{\texttt{Node::Large} ($\mathrm{deg}(v) > 32$)}: Promoted to \texttt{hashbrown::HashMap<u32, u32>} on the 33rd distinct child key for $\mathcal{O}(1)$ child lookup.
+\end{itemize}
+
+\textbf{Memory Capacity Model}: Total memory is governed by:
+\begin{equation}
+M_{\mathrm{total}} = M_{\mathrm{trie}} + M_{\mathrm{entity}} + M_{\mathrm{dict}} + M_{\mathrm{quarantine}} + M_{\mathrm{stage1}}
+\end{equation}
+On the 150,000-row NYC TLC benchmark, the prefix trie achieves an empirical footprint of \textbf{$64.51\text{ bytes per equivalence class}$} ($5.27\text{ MB}$), compressing further to \textbf{$35.01\text{ bytes per class}$} ($18.64\text{ MB}$) on the full 2.96M NYC TLC trace, well within our analytical $64\text{ B/class}$ capacity ceiling and fitting comfortably inside CPU cache. On un-generalized synthetic stress archetypes where classes are $99.8\%\text{--}100\%$ unique singletons (e.g., \texttt{synthetic\_uniform}), per-node pointer allocations yield $225\text{--}397\text{ B/class}$, establishing empirical upper bounds under extreme sparsity.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_coalescing_vs_durable_quarantine.png}
+  \caption{Architectural comparison between (a) volatile in-memory coalescing windows ($\Delta \tau = 200\text{ ms}$) and (b) Aegis's instant synchronous gate with AES-256-GCM durable quarantine reconciliation.}
+  \label{fig:coalescing}
+\end{figure*}
+
+\section{Transaction Protocol, Quarantine Lifecycle, and Adversarial Hardening}
+
+\subsection{Normative Admission Pipeline}
+Aegis executes a strict 9-step evaluation procedure (Algorithm~1):
+\begin{enumerate}
+  \item \emph{Step A \& B (Schema, PII Scrubbing \& Anchor Extraction)}: Verify schema signature, reject raw PII, normalize unicode and extract subject anchors.
+  \item \emph{Step C \& D (Monotone Write-Through Generalization)}: Generalize raw quasi-identifiers into discrete class keys $t \in \mathcal{Q}$.
+  \item \emph{Step D.2 (Per-Source Burst Filtering)}: Quarantine arrival-rate spikes per data source before aggregation so burst traffic cannot inflate candidate counts.
+  \item \emph{Step E (Candidate Aggregation \& Entity Token Extraction)}: Compute local candidate counts $c_{\mathrm{batch}}(t)$ and extract entity identifiers for subject models.
+  \item \emph{Step F (Dual-Stage Evaluation \& Provenance Diversity)}: Evaluate short-circuit on $c_{\mathrm{batch}}(t) \ge k$, query Stage~1 spatial bounds (proves $c_{\mathrm{hist}} = 0$), query Stage~2 adaptive trie (look up $c_{\mathrm{hist}}$, compute $c_{\mathrm{adm}}$), and enforce provenance diversity ($\ge M_{\mathrm{sources}}$).
+  \item \emph{Step G (Transaction Mode Resolution \& Fixpoint Invariant)}: Apply \texttt{ROW\_LEVEL\_SPLIT} vs. \texttt{ALL\_OR\_NOTHING} transactional semantics. Because row removal after initial grouping could reduce an admitted cohort below $k - c_{\mathrm{hist}}^W(t)$, Step~G recomputes Steps E--F until admitted set $A$ converges. Monotonic shrinking ($A_{i+1} \subseteq A_i$) over finite batch $B$ guarantees termination in at most $|B|$ steps ($\le 2$ passes in practice).
+  \item \emph{Step H (Linearizable OCC Storage Commit)}: Atomic commit of admitted rows to storage and quarantined rows to encrypted store, with change-feed hydration on conflict and spooling fallback on exhaustion.
+  \item \emph{Step I (Post-Commit State Mutation)}: Mutate Stage~2 trie after commit (Invariant I2), refresh Stage~1 bounds, and record in SHA-256 + Ed25519 audit ledger.
+\end{enumerate}
+
+When $|B| \le 256$ rows, candidate rows are evaluated via direct sorted vector run scanning without allocating an aggregation hash table.
+
+\begin{lstlisting}[language=Python,caption={Normative Aegis Admission Procedure (gate.rs)},label={alg:admission}]
+# Algorithm 1: Normative Aegis Admission Procedure
+def evaluate_and_commit(batch B, policy P, adapter S):
+  # Step A & B: Verify schema, scrub PII, NFC normalize & anchors
+  B_valid = normalize_and_extract_anchors(B, P)
+  # Step C & D: Monotone write-through generalization g(r) -> class keys t
+  B_gen = generalize_values(B_valid, P)
+  # Step D.2: Per-source burst filtering (quarantines arrival spikes)
+  B_cand = filter_source_bursts(B_gen, P)
+  # Step E: Aggregate candidate counts c_batch(t) & extract entity tokens
+  groups = aggregate_classes(B_cand, P)
+  # Step F: Dual-stage zero-I/O evaluation at watermark W
+  W = Stage2.watermark()
+  for t, c_batch, entities in groups:
+    if not satisfies_provenance(t, P.min_sources):
+      verdict[t] = QUARANTINE  # Sybil cohort stuffing defense (ADV-2)
+    elif c_batch >= P.k:
+      verdict[t] = ADMIT  # Standalone satisfying cohort (0 I/O)
+    elif Stage1.proves_void(t, W):
+      if Stage2.is_available() and Stage2.lookup(t, W) > 0:
+        spool_to_encrypted_disk(B); enter_degraded_mode()  # Consistency check
+      verdict[t] = QUARANTINE  # Proved novel singleton (0 I/O)
+    elif Stage2.is_available():
+      c_hist = Stage2.lookup(t, W)
+      c_adm = compute_entity_delta(entities, Stage2, t) if P.is_entity else c_batch
+      if (c_hist + c_adm >= P.k):
+        verdict[t] = ADMIT
+      else:
+        verdict[t] = QUARANTINE  # Below k
+    else:
+      spool_to_encrypted_disk(B); return SPOOLED  # Fail-closed degraded mode
+  # Step G: Transaction mode resolution (ROW_LEVEL_SPLIT vs ALL_OR_NOTHING)
+  A, Q = resolve_transaction_mode(verdict, groups, P.mode)
+  # Fixpoint recomputation: any post-aggregation removal re-evaluates until A converges
+  # Step H: Linearizable OCC Storage Commit
+  retries = 0
+  while S.current_watermark() != W and retries < 4:
+    W_curr = S.current_watermark()
+    hydrate_deltas(from=W, to=W_curr)
+    W = W_curr
+    re_evaluate(groups); retries += 1
+  if S.current_watermark() != W:
+    spool_to_encrypted_disk(B); return SPOOLED
+  write_storage(admitted=A, quarantined=Q)
+  # Step I: Post-commit state mutation (Invariant I2)
+  new_W = S.current_watermark()
+  Stage2.apply_increments(A, new_W)
+  Stage1.refresh_bounds(new_W)
+  AuditLedger.append_entry(new_W, P.hash, counts)  # SHA-256 + Ed25519
+  enforce_constant_time_floor()  # Proxy boundary
+  return (A, Q)
+\end{lstlisting}
+
+\subsection{Vulnerabilities of Volatile Coalescing Windows}
+Prior streaming PPDP frameworks (e.g., CASTLE~\cite{cao2011castle}, delay windows~\cite{byun2006secure,li2008anonymizing}) buffer records in volatile RAM windows ($\Delta \tau = 200\text{ ms}$). As illustrated in Figure~\ref{fig:coalescing}, this creates three severe vulnerabilities: (1) \emph{Window Crash Data Loss}; (2) \emph{Micro-Burst Heap Exhaustion}; and (3) \emph{ACK-Latency Timing Side-Channels} revealing cohort presence to attackers. Aegis resolves this via instant synchronous gating with an isolated quarantine store and an idempotent background reconciler using deterministic release-<sha256> IDs.
+
+\subsection{Concurrency Control, Storage CAS, and Theorem 5: Crash-Safe Mutation}
+To guarantee linearizability without race conditions, Aegis enforces two synchronization layers:
+\begin{enumerate}
+  \item \emph{In-Process Commit Lock (\texttt{\_commit\_lock})}: Within an Aegis instance, Step H (storage commit) and Step I (trie increment) are executed within a mutual exclusion critical section. This prevents concurrent writer threads from interleaving watermark advancements with trie mutations.
+  \item \emph{Conditional Storage CAS}: Step H executes an atomic Compare-And-Swap on lakehouse table metadata (e.g., Iceberg catalog commit with base snapshot ID validation). If a concurrent writer committed first, the CAS fails with a conflict, aborting Step I and triggering an OCC re-evaluation from the change feed.
+  \item \emph{Idempotent Watermark Hydration}: Replayed increments from the transaction log verify $W_{\mathrm{batch}} > W_{\mathrm{trie}}$ before mutation, preventing double-counting.
+\end{enumerate}
+
+\begin{theorem}[Preservation of Invariant I2 Across Crash States]
+Let $S_c$ be any crash state occurring at any step in the commit lifecycle. The restored state $S_{\mathrm{restored}}$ satisfies:
+\begin{equation}
+\forall t \in \Omega_Q: \quad \mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)
+\end{equation}
+\end{theorem}
+\begin{proof}
+By case analysis over the commit protocol sequence:
+\begin{itemize}
+  \item \textbf{Crash prior to Step H (Pre-Commit)}: The transaction has not committed to storage ($D_W$ is unchanged). The trie has not been incremented ($\mathrm{trie\_count}(t) = c_{\mathrm{hist}}^W(t)$). Upon recovery, no uncommitted records exist in storage. Invariant I2 holds with equality.
+  \item \textbf{Crash between Step H and Step I (Post-Commit, Pre-Increment)}: Records are durable in $D_{W+1}$, but the trie has not yet applied the increment. At recovery:
+  \begin{equation}
+  \mathrm{trie\_count}(t) = c_{\mathrm{hist}}^W(t) < c_{\mathrm{hist}}^{W+1}(t)
+  \end{equation}
+  The trie strictly underestimates historical frequency. Undercounting is fail-closed: it can never cause an illegal record to be admitted ($FN = 0$). The background reconciler detects watermark lag ($W_{\mathrm{trie}} < W_{\mathrm{storage}}$) and applies the missing increment, restoring equality.
+  \item \textbf{Crash during Step I (Partial Trie Increment)}: If the process halts while updating nodes, the volatile trie is discarded. Upon restart, the trie is rehydrated from the last durable snapshot $S_k$ and roll-forward change feed up to $W_{\mathrm{storage}}$, restoring exact parity.
+  \item \textbf{Retraction Crash Safety (Decrement-Before-Commit)}: For deletions, Step I (decrement) executes \emph{before} Step H (storage deletion). If a crash occurs between decrement and storage commit, $\mathrm{trie\_count}(t) < c_{\mathrm{hist}}^W(t)$, which remains strictly fail-closed.
+\end{itemize}
+In all crash states, $\mathrm{trie\_count}(t) \le c_{\mathrm{hist}}^W(t)$, so Invariant I2 holds monotonically.
+\end{proof}
+
+\subsection{Cryptographic Audit Ledger and Active Defenses}
+Aegis integrates four cryptographic and rate-limiting subsystems:
+\begin{enumerate}
+  \item \textbf{Audit Ledger with SHA-256 and Ed25519}: Every admission, quarantine, spool, and erosion event appends an immutable entry chained via SHA-256 and signed with Ed25519:
+  \begin{equation}
+  H_i = \mathrm{SHA256}\left(H_{i-1} \parallel W_i \parallel \mathrm{SHA256}(P) \parallel \mathrm{verdict}_i \parallel \tau_i\right)
+  \end{equation}
+  while quasi-identifier equivalence class tokens in quarantine logs are pseudonymized using HMAC-SHA256 (\texttt{AEGIS\_AUDIT\_KEY}) to prevent attribute disclosure in logs (\texttt{AEG-PII-007}).
+  \item \textbf{AES-256-GCM Authenticated Encryption}: All persisted snapshots (\texttt{.aegissnap}) and emergency spools (\texttt{.aegisspool}) are encrypted with 96-bit nonces.
+  \item \textbf{Provenance Diversity and Per-Source Burst Controls}: Enforces $\ge M_{\mathrm{prov}}$ distinct authenticated sources per cohort and rolling arrival-rate z-score filtering per ingestion source.
+  \item \textbf{Constant-Time Response Floor}: Pads execution duration to configurable floor $\tau_{\mathrm{floor}}$ to neutralize timing side-channels.
+\end{enumerate}
+
+\section{Multi-Engine Systems Architecture}
+Aegis is engineered as a modular Rust workspace paired with a pluggable storage adapter contract (Table~\ref{tab:adapters}).
+
+\begin{table}[t]
+\centering
+\caption{Aegis Multi-Engine Storage Adapter Matrix}
+\label{tab:adapters}
+\small
+\begin{tabular}{p{2.2cm}p{1.4cm}p{1.4cm}p{1.8cm}}
+\toprule
+\textbf{Storage Engine} & \textbf{ACID / OCC} & \textbf{Change Data} & \textbf{Stage 1 Bounds} \\
+\midrule
+\textbf{DuckDB} & Yes & Monotonic & \texttt{storage\_info} \\
+\textbf{Delta Lake} & Yes & Delta CDF & \texttt{add.stats} JSON \\
+\textbf{Iceberg REST} & Yes (CAS) & Snapshots & Manifest bounds \\
+\textbf{Oracle Database} & Yes (SCN) & Polling & Stage 2 exact \\
+\textbf{Mode M4 C ABI} & Caller & Caller & RecordBatch \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Apache Iceberg REST Interceptor and OCC Retry Neutralization}
+In Apache Iceberg deployments, distributed compute engines stage Parquet files to S3 before issuing \texttt{CommitTableRequest}. Aegis intercepts this request inline.
+\begin{itemize}
+  \item \textbf{Deterministic Abort (\texttt{HTTP 400 Bad Request})}: Catalogs normally return \texttt{HTTP 409 Conflict} on OCC race conditions, which causes Spark clients to retry in an infinite loop. Aegis returns \texttt{HTTP 400 Bad Request} on privacy violations (\texttt{AEG-ADP-021}), immediately terminating the transaction.
+  \item \textbf{Pre-Response Unlinking (\texttt{AEG-ADP-022})}: Aegis unlinks and deletes all staged non-compliant Parquet files synchronously before flushing \texttt{HTTP 400} response bytes over the TCP socket.
+\end{itemize}
+
+\subsection{Mode M4 Native C ABI and Mode M5 Shadow Monitoring}
+For unmanaged C/C++ runtimes without Python overhead, \texttt{crates/aegis-c} exposes \texttt{aegis\_open} and \texttt{aegis\_evaluate\_json} (\texttt{include/aegis.h}). For live clinical EHR systems where blocking writes could interfere with patient care, \textbf{Mode M5 Shadow Monitoring} polls committed rows asynchronously to quantify drift without intercepting writes.
+
+\section{Empirical Evaluation}
+\subsection{Experimental Setup and Benchmark Methodology}
+We evaluate Aegis through two complementary benchmark suites across two hardware profiles:
+\begin{enumerate}
+  \item \textbf{Dedicated 16-vCPU Dedicated Server Host}: AMD EPYC 7B13 (16 vCPUs / 8 physical Zen 3 cores with 2-way SMT @ 2.25\,GHz, 62.8\,GiB RAM during soak tests, 31.35\,GiB VM profile, 99\,GB SSD) running Linux 6.1.
+  \item \textbf{Virtualized 2-vCPU Cloud Host}: AMD EPYC 7B12 (2 vCPUs @ 2.25\,GHz, 3.83\,GiB RAM) on GCP, representative of containerized edge and development environments.
+\end{enumerate}
+
+To rigorously test both real-world correlation structures and algorithmic worst-case bounds, our evaluation spans two suites:
+\begin{itemize}
+  \item \textbf{Real-World Empirical Lakehouse Traces}: Real-world mobility records from NYC TLC Yellow Taxi~\cite{nyctlc2024data,tockar2014riding} ($N = 2,964,624$ rows, $d = 7$, with $558,450$ distinct equivalence classes), clinical encounters from UCI Diabetes 130-US Hospitals~\cite{strack2014impact} ($N = 101,766$ encounters, $d = 6$ quasi-identifiers across 4 cliques), UCI Adult Census~\cite{becker1996adult} ($N = 32,561, d = 9$), Texas Inpatient Public Use Data File (PUDF)~\cite{texas2024inpatient} ($N = 500,000, d = 8$), and synthetic financial logs from PaySim~\cite{lopezrojas2016paysim}. These corpuses exhibit significant mutual information ($\mathrm{NMI} = 0.31$), which drives Stage~1 void proving ($84.3\%$ knockout) and prefix node sharing. For realistic $k$-anonymity baselines, clinical and census datasets were generalized using Domain Generalization Hierarchies (DGH) following Sweeney and HIPAA Safe Harbor rules (5-year age bands, 3-digit ZIP, primary ICD-9 chapters), ensuring meaningful class densities ($c_{\mathrm{hist}} \ge 5$).
+  \item \textbf{Controlled Rust Engine Stress Archetypes}: Generated via the Rust benchmark harness (\texttt{benchmarks/run\_protocol.py}), these schema-matched workloads (\texttt{nyc\_taxi} $N=150,000$, \texttt{uci\_diabetes} $N=101,766$, \texttt{uci\_adult} $N=32,561$, \texttt{synthetic\_uniform} $N=100,000$, and \texttt{synthetic\_zipf} $N=100,000, s=1.25$) intentionally disable generalization and cross-attribute correlation, generating $94.8\%\text{--}100\%$ unique singletons ($M_{\mathrm{exact}} \approx N$). By forcing all rows to bypass Stage~1 void short-circuiting and traverse the full depth-$d$ Stage~2 prefix trie, this suite stress-tests worst-case Stage~2 fanout, micro-batch latency, and concurrent CAS throughput under maximum pointer overhead.
+\end{itemize}
+
+\subsection{RQ1: Validation of Metadata Failure Modes}
+As shown in Table~\ref{tab:rq1_results}, 1D MaxEnt and Copula bounds reject 100\% of compliant appends ($FP=100\%$). Unrefined Subspace Z-bounds suffer a 94.0\%--100.0\% slip rate on Cartesian spoofs (Theorem~4). Aegis eliminates 100\% of false negatives and false positives with zero historical storage I/O.
+
+\begin{table}[t]
+\centering
+\caption{Comparative Accuracy on Injected Cartesian Spoofs ($k=5$)}
+\label{tab:rq1_results}
+\small
+\begin{tabular}{p{2.6cm}p{1.4cm}p{1.4cm}p{1.4cm}}
+\toprule
+\textbf{Gating Mechanism} & \textbf{Adult} & \textbf{Clinical} & \textbf{PaySim} \\
+\midrule
+\textbf{1D Cartesian MaxEnt} & $FP=100\%$ & $FP=100\%$ & $FP=100\%$ \\
+\textbf{Fr\'echet-Hoeffding} & $FP=100\%$ & $FP=100\%$ & $FP=100\%$ \\
+\textbf{Subspace Z-Bounds} & $FN=94\%$ & $FN=100\%$ & $FN=100\%$ \\
+\textbf{Aegis Spatial-Trie} & \textbf{0\% / 0\%} & \textbf{0\% / 0\%} & \textbf{0\% / 0\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ2: Index Build Time, Latency, and FTS Speedup}
+As detailed in Table~\ref{tab:cross_dataset}:
+\begin{itemize}
+  \item \textbf{Build Time}: Baseline indexes build in $0.064\text{--}0.117\text{ s}$ ($0.104\text{ s}$ on NYC TLC, $28.8\times$ below the 3.0\,s target).
+  \item \textbf{Batch Latency}: On dedicated cores, p99 evaluation latency for 1,000-row batches drops from $130.4\text{ ms}$ (hypervisor credit throttling on shared vCPUs) to \textbf{$1.654\text{ ms}$} ($78.8\times$ jitter reduction, Figure~\ref{fig:scaling}(b)). Single-row interactive latency is $44\ \mu\text{s}$.
+  \item \textbf{Full Table Scan Speedup}: For a 1,000-row streaming micro-batch append against a 2.37-million-row historical table, unindexed Parquet full table scanning (FTS) requires re-scanning all $2.37\text{M}$ historical records on every commit ($3,207.62\text{ ms}$ in Python/Parquet), whereas Aegis evaluates in $O(|B_{\mathrm{cand}}|)$ in-memory time ($1.63\text{ ms}$ in Rust)—a \textbf{$1,967\times$ reduction in per-commit gating latency} by eliminating the $O(|D_W|)$ historical scan. On an equal-batch throughput basis, Aegis evaluates 1,000-row batches at $544,180\text{--}613,723\text{ rows/s}$ ($1.63\text{--}1.65\text{ ms}$), providing a \textbf{$57.3\times$ speedup} over an in-memory DuckDB \texttt{GROUP BY} scan ($94.6\text{ ms}$ on 150k rows).
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Cross-Dataset Index Construction, Single/Multi-Thread Throughput, and Latency ($k = 5, N = 1,000$)}
+\label{tab:cross_dataset}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Dataset} & \textbf{Dim ($d$)} & \textbf{Rows} & \textbf{Build Time} & \textbf{Throughput (1T)} & \textbf{Throughput (16T)} & \textbf{Latency p50 / p99} \\
+\midrule
+\textbf{\texttt{nyc\_taxi}} & $7$ & $150,000$ & \textbf{$0.104\text{ s}$} & $613,723\text{ rows/s}$ & \textbf{$5,777,581\text{ rows/s}$} & \textbf{$1.63\text{ ms} / 1.65\text{ ms}$} \\
+\textbf{\texttt{uci\_diabetes}} & $6$ & $101,766$ & \textbf{$0.064\text{ s}$} & $625,807\text{ rows/s}$ & N/A & \textbf{$1.60\text{ ms} / 1.63\text{ ms}$} \\
+\textbf{\texttt{synthetic\_uniform}} & $7$ & $100,000$ & \textbf{$0.081\text{ s}$} & $607,811\text{ rows/s}$ & N/A & \textbf{$1.64\text{ ms} / 1.68\text{ ms}$} \\
+\textbf{\texttt{synthetic\_zipf}} & $7$ & $100,000$ & \textbf{$0.090\text{ s}$} & $578,606\text{ rows/s}$ & \textbf{$5,356,680\text{ rows/s}$} & \textbf{$1.71\text{ ms} / 2.34\text{ ms}$} \\
+\textbf{\texttt{uci\_adult}} & $9$ & $32,561$ & \textbf{$0.117\text{ s}$} & $198,607\text{ rows/s}$ & N/A & \textbf{$5.03\text{ ms} / 5.22\text{ ms}$} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_multithreaded_scaling_and_batch_latency.png}
+  \caption{Empirical performance on 16-vCPU AMD EPYC 7B13: (a) concurrent evaluation throughput scaling from 1 to 16 worker threads; (b) log-log evaluation latency profile across batch sizes $N \in \{1, \dots, 10^4\}$ and isolation of $78.8\times$ hypervisor tail jitter.}
+  \label{fig:scaling}
+\end{figure*}
+
+\subsection{RQ3: Multi-Threaded Concurrency Scaling}
+Table~\ref{tab:threads} and Figure~\ref{fig:scaling}(a) report multi-threaded throughput scaling from 1 to 16 threads. Near-linear scaling holds through 4 threads ($99.3\%$ efficiency), reaching \textbf{$5.78 \times 10^6\text{ rows/s}$} on 16 threads.
+
+\begin{table}[t]
+\centering
+\caption{Multi-Threaded Scaling on AMD EPYC 7B13 ($d=7$)}
+\label{tab:threads}
+\small
+\begin{tabular}{ccccc}
+\toprule
+\textbf{Threads} & \textbf{Taxi Rows/s} & \textbf{Speedup} & \textbf{Zipf Rows/s} & \textbf{Speedup} \\
+\midrule
+\textbf{1} & $617,241$ & $1.00\times$ & $592,274$ & $1.00\times$ \\
+\textbf{2} & $1,230,693$ & $1.99\times$ & $1,182,722$ & $2.00\times$ \\
+\textbf{4} & $2,453,607$ & $3.97\times$ & $2,269,194$ & $3.83\times$ \\
+\textbf{8} & $4,096,161$ & $6.64\times$ & $4,311,349$ & $7.28\times$ \\
+\textbf{16} & \textbf{$5,777,581$} & \textbf{$9.36\times$} & \textbf{$5,356,680$} & \textbf{$9.04\times$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ4: Batch Size Latency Sensitivity}
+Table~\ref{tab:batch_size} and Figure~\ref{fig:scaling}(b) show evaluation latency scaling smoothly across batch sizes $N \in \{1, \dots, 10^4\}$. Single-row interactive latency is $44\ \mu\text{s}$, while 1,000-row streaming micro-batches evaluate in $1.65\text{ ms}$, representing the optimal operational trade-off that fits comfortably inside CPU L3 cache and satisfies sub-2-millisecond ingestion budgets. For high-volume scheduled ETL loads, 10,000-row batches evaluate in $17.39\text{ ms}$ ($595,876\text{ rows/s}$), amortizing per-batch proxy overhead across larger row volumes.
+
+\begin{table}[t]
+\centering
+\caption{Batch-Size Latency Sensitivity Profile (\texttt{nyc\_taxi})}
+\label{tab:batch_size}
+\small
+\begin{tabular}{rcccc}
+\toprule
+\textbf{Batch ($N$)} & \textbf{p50} & \textbf{p90} & \textbf{p99} & \textbf{Throughput} \\
+\midrule
+\textbf{1 row} & $0.044\text{ ms}$ & $0.048\text{ ms}$ & \textbf{$0.057\text{ ms}$} & $22,581\text{ rows/s}$ \\
+\textbf{10 rows} & $0.059\text{ ms}$ & $0.065\text{ ms}$ & \textbf{$0.075\text{ ms}$} & $168,673\text{ rows/s}$ \\
+\textbf{100 rows} & $0.178\text{ ms}$ & $0.192\text{ ms}$ & \textbf{$0.216\text{ ms}$} & $509,112\text{ rows/s}$ \\
+\textbf{1,000 rows} & $1.631\text{ ms}$ & $1.642\text{ ms}$ & \textbf{$1.654\text{ ms}$} & $613,723\text{ rows/s}$ \\
+\textbf{10,000 rows} & $16.42\text{ ms}$ & $16.89\text{ ms}$ & \textbf{$17.39\text{ ms}$} & $595,876\text{ rows/s}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ5: Memory Footprint and Prefix Compression}
+On the full NYC TLC 2.96M corpus, \texttt{SpatialTrie} compresses 558,450 7-dimensional equivalence classes into 1,182,962 nodes ($3.30\times$ logical prefix compression), consuming only \textbf{$35.01\text{ bytes per class}$} (\textbf{$18.64\text{ MB}$} total in the production Rust engine), outperforming our analytical bound ($63.6\text{ B/class}$) and achieving a \textbf{$3.83\times$ memory reduction} over the uncompressed flat hash map model ($71.48\text{ MB}$, Table~\ref{tab:stage2_comp}). On the real UCI Diabetes corpus (101,766 records), the trie consumes \textbf{$49.16\text{ B/class}$} ($3.37\text{ MB}$) versus $144.92\text{ B/class}$ ($9.95\text{ MB}$) for the hash baseline ($2.95\times$ memory advantage). Even on the high-dimensional UCI Adult census ($d=9$), the trie consumes \textbf{$124.91\text{ B/class}$} ($2.54\text{ MB}$) versus $175.02\text{ B/class}$ ($3.56\text{ MB}$) for the hash map ($1.40\times$ advantage). All real datasets comfortably fit in CPU cache.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_soak_test_stability_and_rss.png}
+  \caption{Extended 50,000-batch (5,000,000-row) streaming soak progression across 199 crash restarts and 499 injected write faults, demonstrating a flat steady-state memory RSS plateau ($6.25\%$ variance) and 100\% spool recovery.}
+  \label{fig:soak}
+\end{figure*}
+
+\subsection{RQ6: 5,000,000-Row Soak Evaluation and Durability}
+We executed an extended 50,000-iteration soak test against DuckDB across 199 crash restarts and 499 injected write faults (Table~\ref{tab:soak} and Figure~\ref{fig:soak}):
+\begin{itemize}
+  \item \textbf{Workload Reconciliation and Watermark Parity}: The workload consists of 50,000 regular micro-batches ($5,000,000$ rows) plus 499 separately injected fault batches ($49,900$ rows), totaling 50,499 evaluated batches. The 499 faulted batches failed storage commit and diverted to \texttt{.aegisspool}. Executing \texttt{aegis spool drain} replayed and committed all 49,900 rows, advancing the storage watermark to exactly 50,499 and physical storage to exactly 5,049,900 rows.
+  \item \textbf{Memory Plateau}: Process RSS remained bounded within a $+6.6\%$ band ($324.9\text{--}346.4\text{ MB}$) across the final 4,000,000 streaming admissions.
+  \item \textbf{Bidirectional Cold-Start Verification}: Running \texttt{verify-index} against DuckDB confirmed 100\% bit-for-bit index parity:
+\begin{lstlisting}[language=json]
+{
+  "status": "PASS",
+  "discrepancies": 0,
+  "overcounted": [],
+  "undercounted": []
+}
+\end{lstlisting}
+  Both overcounted and undercounted lists were strictly empty ($FN = 0, FP = 0$).
+\end{itemize}
+
+\begin{table}[t]
+\centering
+\caption{5,000,000-Row Streaming Soak Telemetry}
+\label{tab:soak}
+\small
+\begin{tabular}{rcccc}
+\toprule
+\textbf{Iteration} & \textbf{Rows} & \textbf{Restarts} & \textbf{Faults} & \textbf{Process RSS} \\
+\midrule
+\textbf{500} & $50,100$ & $2$ & $5$ & $275.2\text{ MB}$ \\
+\textbf{5,000} & $500,100$ & $20$ & $50$ & $306.2\text{ MB}$ \\
+\textbf{10,000} & $1,000,100$ & $40$ & $100$ & $326.0\text{ MB}$ (Plateau) \\
+\textbf{25,000} & $2,500,100$ & $100$ & $250$ & $324.9\text{ MB}$ ($-0.3\%$) \\
+\textbf{50,000} & $5,000,000$ & $199$ & $499$ & \textbf{$346.4\text{ MB}$} ($+6.6\%$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ7: Production Microservice Stack Verification}
+Deploying the containerized Aegis stack (\texttt{docker-compose.yml}) verified: (1) immediate \texttt{HTTP 400} rejection of sub-$k$ Iceberg commits ($N=2 < k=3$) with synchronous staging file deletion; (2) \texttt{HTTP 200} admission of compliant commits ($N=3 \ge k=3$); (3) Prometheus metrics scraping; and (4) non-intrusive Mode M5 shadow reporting.
+
+\section{Engineering Defect Chronicle}
+Table~\ref{tab:defects} summarizes instructive boundary condition defects discovered and resolved during formal verification.
+
+\begin{table*}[t]
+\centering
+\caption{Selected Algorithmic and Systems Defects Uncovered During Formal Verification}
+\label{tab:defects}
+\small
+\begin{tabularx}{\textwidth}{lXXX}
+\toprule
+\textbf{Defect ID} & \textbf{Root Cause} & \textbf{Failure Mode} & \textbf{Architectural Resolution} \\
+\midrule
+\textbf{D1: Interleaving Truncation} & Out-of-bounds numerics produced coordinates $> 2^B - 1$; bit-interleaving truncated high bits ($z \bmod 2^B$). & Extreme outlier aliased onto valid coordinate, causing false negative ($FN > 0$). & Monotone clamp quantization to $[0, 2^{16} - 1]$ with unquantized coordinate verification in Step 4 and direct Stage 2 fallback for NULL coordinates. \\
+\textbf{D2: OOV Hash Collision} & Unseen categorical strings mapped via \texttt{md5(s) \% max} or single \texttt{<OOV>} counter. & Distinct novel disease codes collided with known categories to self-satisfy $k$. & Bijective dictionary encoding (PC-6); novel categories tracked by exact string value. \\
+\textbf{D3: High-Cardinality Collapse} & Raw 5-digit ICD-9 codes in clinical data left $|U| \approx 0.995 |D_W|$. & 99.5\% of records were singletons ($k=1$), causing $FP \approx 100\%$ on stream. & Enforced monotone Sweeney/HIPAA DGH generalization ($g$), raising valid density to 76.7\%. \\
+\textbf{D4: Staging Deletion Race} & Rejected Parquet files were unlinked after writing \texttt{HTTP 400} response body. & Fast clients inspecting staging directory immediately observed lingering files. & Enforced synchronous \texttt{unlink()} completion prior to sending HTTP response headers. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Related Work}
+\textbf{Syntactic Anonymity and Static Partitioning}: Samarati and Sweeney introduced $k$-anonymity and generalization hierarchies~\cite{samarati1998protecting,samarati2001protecting,sweeney2002kanonymity,sweeney2000simple}. Incognito~\cite{lefevre2005incognito} and Mondrian~\cite{lefevre2006mondrian} optimized full-domain and kd-tree partitioning. Ghinita et al.~\cite{ghinita2007hilbert} explored Space-Filling Curves (Hilbert SFC) for multi-dimensional static $k$-anonymity. Subsequent work addressed attribute disclosure via $\ell$-diversity~\cite{machanavajjhala2007ldiversity} and $t$-closeness~\cite{li2007tcloseness}, surveyed by Fung et al.~\cite{fung2010privacy}. Unlike static batch re-publishing, Aegis operates as an incremental, crash-safe admission gate over immutable lakehouse files.
+
+\textbf{Streaming Privacy-Preserving Data Publishing (PPDP)}: Byun et al.~\cite{byun2006secure} and Xiao and Tao ($m$-invariance~\cite{xiao2007minvariance}) studied incremental updates, while Li et al.~\cite{li2008anonymizing} and Cao et al. (CASTLE~\cite{cao2011castle}) proposed delay-constrained sliding windows. As shown in Section~5.2, volatile delay windows suffer from crash data loss, heap exhaustion, and timing leaks. Aegis preserves fixed generalization mappings (PC-3) and replaces volatile delay windows with encrypted durable quarantine and background reconciliation.
+
+\textbf{Differential Privacy and Continual Observation}: Differential Privacy~\cite{dwork2006calibrating,dwork2014algorithmic} and continual observation mechanisms~\cite{dwork2010continual} add calibrated noise to aggregate queries behind an aggregation barrier. SQL DP proxies like Chorus~\cite{johnson2018towards} rewrite SQL queries with differential noise. Aegis addresses the distinct legal and systems regime of row-level microdata publication in disaggregated lakehouses, proving via Theorem~1 why sketches cannot be used without an aggregation barrier.
+
+\textbf{Lakehouse Transactions and Indexing}: Delta Lake~\cite{armbrust2020deltalake}, Apache Iceberg~\cite{iceberg2024spec}, and Lakehouse architectures~\cite{armbrust2021lakehouse} rely on min/max zone maps and Morton Z-ordering~\cite{morton1966computer,samet2006foundations} for pruning. While compact tries (Aoe~\cite{aoe1989efficient}, Yata et al.~\cite{yata2007compact}, ART~\cite{leis2013art}) have been studied for main-memory processing, Aegis unifies NMI-decomposed Morton void proving (Lemma~2) with an adaptive prefix trie and asymmetric crash-safe commit protocol (Theorem~5) for real-time privacy admission control.
+
+\section{Conclusion and Future Work}
+Aegis proves that commit-time $k$-anonymity admission control can be enforced inline in incremental analytical data lakehouses with zero historical data file reads at commit time, sub-2-millisecond tail latency, multi-million-row throughput, and mathematically proven crash safety. Future research directions include: (1) extending \texttt{SpatialTrie} leaf entries from scalar \texttt{u32} counts to compact frequency arrays \texttt{(u32 count, SmallVec<[(u32 sens\_val, u32 freq); 4]>)} to compute inline Shannon entropy $H(S) \ge \log \ell$ for $(k, \ell)$-diversity~\cite{machanavajjhala2007ldiversity} and Earth Mover's Distance for $t$-closeness~\cite{li2007tcloseness} with zero algorithmic changes to prefix traversal; (2) cross-table entity composition tracking~\cite{ganta2008composition} via federated entity registries; and (3) SIMD-accelerated Morton bit-interleaving paired with succinct trie representations~\cite{yata2007compact} for billion-class deployments.
+
+\section*{Artifact Availability Statement}
+The complete source code for Aegis (\texttt{v0.2.0}), including the Rust workspace (\texttt{crates/aegis-core}, \texttt{crates/aegis-py}, \texttt{crates/aegis-c}), Python adapters and microservices (\texttt{python/aegis}), C ABI header (\texttt{include/aegis.h}), Docker Compose stack, automated benchmark suite, and 50,000-iteration soak test harness, is published under the MIT License at \url{https://github.com/pkulkarni245/aegis}. All figures are deterministically generated via \texttt{paper/generate\_figures.py} and stored in \texttt{paper/figures/}.
+
+\bibliographystyle{abbrv}
+\bibliography{references}
+
+\end{document}
