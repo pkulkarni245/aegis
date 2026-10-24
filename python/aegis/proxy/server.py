@@ -61,11 +61,14 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
         match = TABLE_COMMIT_PATTERN.match(self.path)
         content_len = int(self.headers.get("Content-Length", 0))
         body = self.rfile.read(content_len) if content_len > 0 else b""
+        staged_plan = None
 
         if match and self.server.should_intercept_commits:
             try:
                 commit_data = json.loads(body.decode("utf-8")) if body else {}
-                rejected, reason, quarantined_files = self.server.evaluate_commit(commit_data)
+                with self.server.gate._commit_lock:
+                    rejected, reason, quarantined_files = self.server.evaluate_commit(commit_data)
+                    staged_plan = getattr(self.server, "_staged_plan", None)
                 if rejected:
                     # AEG-ADP-021: Return HTTP 400 with structured body (never 409!)
                     error_resp = {
@@ -100,9 +103,42 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                     return
             except Exception as exc:
                 logger.error("Error evaluating Iceberg commit: %s", exc)
+                error_resp = {
+                    "error": {
+                        "message": f"Internal error evaluating commit: {exc}",
+                        "type": "PrivacyGateInternalErrorException",
+                        "code": 500,
+                    }
+                }
+                resp_bytes = json.dumps(error_resp).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+                return
 
-        # Forward upstream
-        self._forward_upstream("POST", body)
+        # Forward upstream - Invariant I2 (Increment-After-Commit)
+        success = self._forward_upstream("POST", body)
+        if success and staged_plan is not None:
+            with self.server.gate._commit_lock:
+                batch_id = f"iceberg-{int(time.time() * 1000000)}"
+                self.server.gate.engine.apply(staged_plan, batch_id)
+                if self.server.gate._ledger is not None:
+                    self.server.gate._ledger.append_entry(
+                        event_type="ADMIT",
+                        batch_id=batch_id,
+                        policy_hash=self.server.gate.engine.policy_hash(),
+                        watermark_before=self.server.gate.engine.watermark(),
+                        watermark_after=self.server.gate.engine.watermark(),
+                        counts=dict(staged_plan.counts),
+                        reasons={},
+                    )
+                if self.server.gate._snapshotter is not None:
+                    try:
+                        self.server.gate._snapshotter.write_snapshot_now()
+                    except Exception:
+                        pass
 
     def do_GET(self) -> None:
         self._forward_upstream("GET", None)
@@ -113,7 +149,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         self._forward_upstream("DELETE", None)
 
-    def _forward_upstream(self, method: str, body: Optional[bytes]) -> None:
+    def _forward_upstream(self, method: str, body: Optional[bytes]) -> bool:
         """Forward request to upstream catalog or return mock success if upstream is mock."""
         upstream_url = self.server.upstream_url
         if not upstream_url or upstream_url == "mock":
@@ -124,7 +160,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(mock_resp)))
             self.end_headers()
             self.wfile.write(mock_resp)
-            return
+            return True
 
         target_url = f"{upstream_url.rstrip('/')}{self.path}"
         try:
@@ -140,6 +176,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                     self.send_header(hk, hv)
                 self.end_headers()
                 self.wfile.write(resp_data)
+                return 200 <= resp.status < 300
         except urllib.error.HTTPError as he:
             err_data = he.read()
             self.send_response(he.code)
@@ -147,6 +184,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                 self.send_header(hk, hv)
             self.end_headers()
             self.wfile.write(err_data)
+            return False
         except Exception as exc:
             err_resp = json.dumps({"error": str(exc)}).encode("utf-8")
             self.send_response(502)
@@ -154,6 +192,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(err_resp)))
             self.end_headers()
             self.wfile.write(err_resp)
+            return False
 
 
 class IcebergProxyServer(HTTPServer):
@@ -177,6 +216,7 @@ class IcebergProxyServer(HTTPServer):
 
         Returns (is_rejected: bool, reason: str, files_to_delete: list[str]).
         """
+        self._staged_plan = None
         # Extract candidate files from updates
         added_files: list[str] = []
         updates = commit_data.get("updates", [])
@@ -240,6 +280,9 @@ class IcebergProxyServer(HTTPServer):
             first_reason = next((r for r in plan.row_reasons.to_pylist() if r), "BELOW_K")
             return True, first_reason, existing_files
 
+        # Increment-After-Commit: Do not mutate engine here.
+        # Plan is staged and will be applied by handler only after upstream storage commit succeeds.
+        self._staged_plan = plan
         return False, "", existing_files
 
 

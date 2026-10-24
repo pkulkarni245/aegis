@@ -135,6 +135,10 @@ class StorageAdapter(ABC):
     def read_quarantined(self, flt: QuarantineFilter) -> pa.Table:
         """Read rows from the quarantine table matching the specified filter."""
 
+    def delete_quarantined(self, row_ids: Sequence[str], batch_id: str = "erasure") -> int:
+        """Physically erase quarantined rows by row ID (AEG-QUA-008)."""
+        return 0
+
     # Optional capabilities: raise CapabilityNotSupportedError when not supported.
     def stream_changes(self, since: str, columns: Sequence[str]) -> Iterator[ChangeSet]:
         """Stream insert/delete changes since the given watermark."""

@@ -65,7 +65,7 @@ class Hydrator:
         if not self.gate.adapter.capabilities().change_feed:
             return 0
 
-        with self._lock:
+        with self._lock, self.gate._commit_lock:
             if not self.gate.is_open or self.gate.engine is None:
                 return 0
 

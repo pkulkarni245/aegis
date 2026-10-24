@@ -6,15 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use arrow_array::cast::AsArray;
-use arrow_array::{Array, ArrayRef, RecordBatch};
+use arrow_array::{ArrayRef, RecordBatch};
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 
 use crate::class_key::ClassKey;
 use crate::dictionary::Dictionary;
-use crate::entity::{hash_entity_bytes, hash_entity_token};
+use crate::entity::extract_entity_token;
 use crate::error::CoreError;
 use crate::generalize::generalize_value;
 use crate::ingest::ingest_array_column;
@@ -87,45 +86,6 @@ pub fn process_qi_value(val: &Value, qi: &QuasiIdentifier) -> Result<Value, Core
     generalize_value(&norm, qi.generalize.as_ref())
 }
 
-/// Extracts entity token as 128-bit hash from an Arrow array at a given row index.
-/// Returns None if the value is null or empty.
-fn extract_entity_token(array: &ArrayRef, row_idx: usize) -> Option<u128> {
-    if array.is_null(row_idx) {
-        return None;
-    }
-    if let Some(str_arr) = array.as_string_opt::<i32>() {
-        let s = str_arr.value(row_idx);
-        if s.is_empty() {
-            None
-        } else {
-            Some(hash_entity_token(s))
-        }
-    } else if let Some(str_arr) = array.as_string_opt::<i64>() {
-        let s = str_arr.value(row_idx);
-        if s.is_empty() {
-            None
-        } else {
-            Some(hash_entity_token(s))
-        }
-    } else if let Some(int_arr) = array.as_primitive_opt::<arrow_array::types::Int64Type>() {
-        let v = int_arr.value(row_idx);
-        let s = v.to_string();
-        Some(hash_entity_token(&s))
-    } else if let Some(int_arr) = array.as_primitive_opt::<arrow_array::types::Int32Type>() {
-        let v = int_arr.value(row_idx);
-        let s = v.to_string();
-        Some(hash_entity_token(&s))
-    } else if let Some(bin_arr) = array.as_binary_opt::<i32>() {
-        let b = bin_arr.value(row_idx);
-        if b.is_empty() {
-            None
-        } else {
-            Some(hash_entity_bytes(b))
-        }
-    } else {
-        None
-    }
-}
 
 /// Stage 2 streaming builder (LLR-BLD-001..003, AEG-IDX-008).
 pub struct Stage2Builder {

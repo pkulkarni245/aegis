@@ -625,3 +625,34 @@ class DeltaAdapter(StorageAdapter):
             foreign_writers_detected=False,
             details={"writable": writable, "uri": self._table_uri},
         )
+
+    def delete_quarantined(self, row_ids: Sequence[str], batch_id: str = "erasure") -> int:
+        self._refresh_tables()
+        if self._quarantine_table is None or not row_ids:
+            return 0
+        q_tbl = self._quarantine_table.to_pyarrow_table()
+        if q_tbl.num_rows == 0 or "_aegis_row_id" not in q_tbl.column_names:
+            return 0
+        target_set = {str(r) for r in row_ids}
+        rids = q_tbl["_aegis_row_id"].to_pylist()
+        keep_indices = [i for i, r in enumerate(rids) if str(r) not in target_set]
+        removed = q_tbl.num_rows - len(keep_indices)
+        if removed > 0:
+            updated_tbl = (
+                q_tbl.take(pa.array(keep_indices, type=pa.int64()))
+                if keep_indices
+                else pa.Table.from_batches([], schema=q_tbl.schema)
+            )
+            write_deltalake(
+                self._quarantine_uri,
+                updated_tbl,
+                mode="overwrite",
+                storage_options=self._storage_options,
+                commit_properties=CommitProperties(
+                    custom_metadata={"_aegis_batch_id": batch_id, "action": "erase"}
+                ),
+            )
+            self._quarantine_table = DeltaTable(
+                self._quarantine_uri, storage_options=self._storage_options
+            )
+        return removed

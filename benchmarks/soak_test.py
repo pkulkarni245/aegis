@@ -169,7 +169,9 @@ def run_soak_test(
             # Simulated process restart / snapshot reload
             if i > 0 and restart_every > 0 and i % restart_every == 0:
                 assert gate._snapshotter is not None
-                gate._snapshotter.write_snapshot_now()
+                # Alternate between clean snapshots and sudden crash recovery (replaying from storage watermark)
+                if restarts_count % 2 == 0:
+                    gate._snapshotter.write_snapshot_now()
                 gate.close()
                 gate = create_gate()
                 restarts_count += 1
@@ -231,9 +233,13 @@ def run_soak_test(
 
         elapsed = time.monotonic() - start_time
 
+        from aegis.verifier import verify_index
+        verification = verify_index(gate)
+        verification_dict = verification.to_dict()
+
         return {
             "status": "success",
-            "passed": passed,
+            "passed": passed and verification.valid,
             "iterations": iterations,
             "total_admissions": total_admissions,
             "restarts_count": restarts_count,
@@ -242,6 +248,7 @@ def run_soak_test(
             "final_rss_kb": final_rss_kb,
             "rss_growth_pct": round(rss_growth_pct, 2),
             "elapsed_seconds": round(elapsed, 2),
+            "verify_index": verification_dict,
         }
     finally:
         gate.close()

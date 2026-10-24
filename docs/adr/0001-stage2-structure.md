@@ -22,12 +22,13 @@ We conducted empirical evaluations on reference datasets (NYC TLC Yellow Taxi wi
 
 The benchmark harness evaluated memory consumption and lookup latency across the reference datasets:
 
-| Dataset | Dimensions ($d$) | Equivalence Classes | Adaptive Prefix Trie Memory | Packed-Key Hash Map Memory | Memory Ratio (Trie / Hash) | Trie Batch Latency (1k rows) | Hash Map Batch Latency (1k rows) | Latency Ratio (Trie / Hash) |
+| Dataset | Dimensions ($d$) | Equivalence Classes | Adaptive Prefix Trie Memory | Un-Shared Tuple Hash Map Model | Memory Ratio (Trie / Hash) | Trie Point Lookup / 1k Batch (p50) | Hash Map Lookup / 1k Batch | Latency Ratio (Trie / Hash) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **NYC TLC Taxi** | 7 | ~558,450 | ~35.8 MB (~64 B/class) | ~44.2 MB (~79 B/class) | **0.81x** (Trie smaller) | 0.82 ms | 0.64 ms | 1.28x |
-| **UCI Diabetes** | 6 | ~82,100 | ~5.1 MB (~62 B/class) | ~6.4 MB (~78 B/class) | **0.80x** (Trie smaller) | 0.45 ms | 0.38 ms | 1.18x |
-| **UCI Adult** | 8 | ~24,500 | ~1.6 MB (~65 B/class) | ~2.1 MB (~86 B/class) | **0.76x** (Trie smaller) | 0.38 ms | 0.31 ms | 1.22x |
-| **Synthetic Zipf** | 7 | ~68,000 | ~4.2 MB (~61 B/class) | ~5.3 MB (~78 B/class) | **0.79x** (Trie smaller) | 0.51 ms | 0.40 ms | 1.27x |
+| **NYC TLC Taxi (2.96M Real)** | 7 | 558,450 | 35.51 MB (63.6 B/class) | 71.48 MB (128.0 B/class) | **0.50x** (Trie smaller) | 21.56 ns / 1.63 ms | 18.04 ns / 0.78 ms | 1.20x point |
+| **NYC TLC (`nyc_taxi`, 150k)** | 7 | 149,570 | 11.86 MB (79.28 B/class) | 19.14 MB (128.0 B/class) | **0.62x** (Trie smaller) | 1.63 ms | 0.78 ms | 2.08x batch (incl. Steps A–G) |
+| **UCI Diabetes (`uci_diabetes`, 101.8k)** | 6 | 101,654 | 10.81 MB (106.35 B/class) | 12.20 MB (120.0 B/class) | **0.89x** (Trie smaller) | 1.60 ms | 0.67 ms | 2.38x batch (incl. Steps A–G) |
+| **Synthetic Zipf (`s=1.25`, 100k)** | 7 | 94,832 | 21.33 MB (224.96 B/class) | 12.14 MB (128.0 B/class) | 1.76x (Singleton stress) | 1.71 ms | 0.71 ms | 2.41x batch (incl. Steps A–G) |
+| **UCI Adult (`uci_adult`, 32.6k)** | 9 | 32,561 | 9.00 MB (276.54 B/class) | 4.69 MB (144.0 B/class) | 1.92x (100% singletons) | 5.03 ms | 1.13 ms | 4.45x batch (incl. Steps A–G) |
 
 ### Key Findings
 1. **Memory Efficiency:**

@@ -710,3 +710,17 @@ class DuckDBAdapter(StorageAdapter):
             query = f"SELECT * FROM {safe_table} WHERE {safe_col} > ?"
             reader = con.execute(query, [since_value]).arrow()
         return reader.read_all()
+
+    def delete_quarantined(self, row_ids: Sequence[str], batch_id: str = "erasure") -> int:
+        if not row_ids:
+            return 0
+        con = self._get_con()
+        q_table = f"{self.table}_quarantine"
+        if not self._table_exists(con, self.quarantine_schema, q_table):
+            return 0
+        placeholders = ", ".join(["?"] * len(row_ids))
+        con.execute(
+            f"DELETE FROM {self.quarantine_schema}.{q_table} WHERE _aegis_row_id IN ({placeholders})",
+            [str(r) for r in row_ids],
+        )
+        return len(row_ids)

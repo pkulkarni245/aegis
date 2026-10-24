@@ -652,7 +652,7 @@ class AegisGate:
             expected_watermark = plan.base_watermark
             commit_res = None
 
-            for attempt in range(1, 4):
+            for attempt in range(1, 5):
                 try:
                     metadata = {
                         "batch_id": batch_id,
@@ -668,7 +668,7 @@ class AegisGate:
                     )
                     break
                 except CommitConflictError:
-                    if attempt == 3:
+                    if attempt == 4:
                         if self.policy.mode == "SHADOW":
                             raise CommitFailedError(
                                 "Commit conflict retry limit exhausted in SHADOW mode"
@@ -696,7 +696,11 @@ class AegisGate:
                             if cs.deleted is not None and cs.deleted.num_rows > 0:
                                 had_deletions = True
                             self.engine.apply_changes(cs.watermark, cs.inserted, cs.deleted)
-                        if had_deletions:
+                        if (
+                            had_deletions
+                            or self.policy.subject_model == "ENTITY"
+                            or bool(self.policy.raw.get("burst"))
+                        ):
                             plan = self.engine.evaluate(
                                 batch, batch_id, batch_id_column=opts_batch_id_column
                             )
@@ -951,6 +955,19 @@ class AegisGate:
                 )
                 self._record_erosion_event(event)
 
+            # Persist decremented state synchronously to disk before storage deletion
+            # to guarantee trie_count(t) <= c_hist^W(t) across arbitrary crashes (Theorem 6)
+            if self._snapshotter is not None:
+                try:
+                    self._snapshotter.write_snapshot_now()
+                except Exception as snap_exc:
+                    if self.policy.mode == "ENFORCE" and getattr(self._snapshotter, "strict", False):
+                        try:
+                            self.engine.undo_retract(rb)
+                        except Exception:
+                            pass
+                        raise CommitFailedError(f"Failed to persist pre-deletion snapshot: {snap_exc}") from snap_exc
+
             # 2. Delete in storage
             try:
                 commit_res = self.adapter.delete(tbl, batch_id)
@@ -958,9 +975,23 @@ class AegisGate:
                 # If delete failed without committing, re-increment is permitted
                 try:
                     self.engine.undo_retract(rb)
+                    if self._snapshotter is not None:
+                        try:
+                            self._snapshotter.write_snapshot_now()
+                        except Exception:
+                            pass
                 except Exception:
                     pass  # Safe: staying decremented is safe per AEG-DEL-001
                 raise CommitFailedError(f"Storage delete failed during retract: {exc}") from exc
+
+            # 3. Advance watermark and write post-retraction snapshot to avoid replay double-decrement
+            if hasattr(self.engine, "set_watermark"):
+                self.engine.set_watermark(commit_res.new_watermark)
+            if self._snapshotter is not None:
+                try:
+                    self._snapshotter.write_snapshot_now()
+                except Exception:
+                    pass
 
             # Record in ledger (AEG-AUD-001)
             if self._ledger is not None:
@@ -1034,10 +1065,14 @@ class AegisGate:
 
         erased_count = 0
         row_ids_to_remove: list[str] = []
+        affected_class_ids: set[str] = set()
+        has_cid = "_aegis_class_id" in q_tbl.schema.names
         if batch_id is not None and "_aegis_batch_id" in q_tbl.schema.names:
             for r in range(q_tbl.num_rows):
                 if q_tbl["_aegis_batch_id"][r].as_py() == batch_id:
                     row_ids_to_remove.append(str(q_tbl["_aegis_row_id"][r].as_py()))
+                    if has_cid:
+                        affected_class_ids.add(str(q_tbl["_aegis_class_id"][r].as_py()))
         elif (
             entity_token is not None
             and self.policy.entity_key
@@ -1046,9 +1081,18 @@ class AegisGate:
             for r in range(q_tbl.num_rows):
                 if q_tbl[self.policy.entity_key][r].as_py() == entity_token:
                     row_ids_to_remove.append(str(q_tbl["_aegis_row_id"][r].as_py()))
+                    if has_cid:
+                        affected_class_ids.add(str(q_tbl["_aegis_class_id"][r].as_py()))
 
         if row_ids_to_remove:
             erased_count = len(row_ids_to_remove)
+            self.adapter.delete_quarantined(row_ids_to_remove, batch_id=batch_id or "erasure")
+            for cid in affected_class_ids:
+                rem_tbl = self.adapter.read_quarantined(
+                    QuarantineFilter(state="QUARANTINED", reason=None, class_ids=[cid])
+                )
+                if rem_tbl.num_rows == 0:
+                    self.engine.quarantine_remove(cid)
             if self._ledger is not None:
                 self._ledger.append_erasure(
                     batch_id=batch_id or "erasure",
@@ -1077,20 +1121,44 @@ class AegisGate:
         if q_tbl.num_rows == 0:
             return 0
 
-        purged_count = 0
+        row_ids_to_purge: list[str] = []
+        affected_class_ids: set[str] = set()
+        has_cid = "_aegis_class_id" in q_tbl.schema.names
         if "_aegis_quarantined_at" in q_tbl.schema.names:
             for r in range(q_tbl.num_rows):
-                val = str(q_tbl["_aegis_quarantined_at"][r].as_py() or "")
-                if val and val < cutoff_iso:
-                    purged_count += 1
+                raw_ts = q_tbl["_aegis_quarantined_at"][r].as_py()
+                is_expired = False
+                if isinstance(raw_ts, datetime.datetime):
+                    ts_utc = (
+                        raw_ts.replace(tzinfo=datetime.timezone.utc)
+                        if raw_ts.tzinfo is None
+                        else raw_ts
+                    )
+                    is_expired = ts_utc <= cutoff_dt
+                elif raw_ts is not None:
+                    val = str(raw_ts).replace(" ", "T")
+                    is_expired = bool(val and val <= cutoff_iso)
+                if is_expired:
+                    row_ids_to_purge.append(str(q_tbl["_aegis_row_id"][r].as_py()))
+                    if has_cid:
+                        affected_class_ids.add(str(q_tbl["_aegis_class_id"][r].as_py()))
 
-        if purged_count > 0 and self._ledger is not None:
-            self._ledger.append_erasure(
-                batch_id="retention_purge",
-                policy_hash=self.engine.policy_hash(),
-                erasure_target=f"older_than_{retention_days}_days",
-                erased_count=purged_count,
-                watermark=self.engine.watermark(),
-            )
+        purged_count = len(row_ids_to_purge)
+        if purged_count > 0:
+            self.adapter.delete_quarantined(row_ids_to_purge, batch_id="retention_purge")
+            for cid in affected_class_ids:
+                rem_tbl = self.adapter.read_quarantined(
+                    QuarantineFilter(state="QUARANTINED", reason=None, class_ids=[cid])
+                )
+                if rem_tbl.num_rows == 0:
+                    self.engine.quarantine_remove(cid)
+            if self._ledger is not None:
+                self._ledger.append_erasure(
+                    batch_id="retention_purge",
+                    policy_hash=self.engine.policy_hash(),
+                    erasure_target=f"older_than_{retention_days}_days",
+                    erased_count=purged_count,
+                    watermark=self.engine.watermark(),
+                )
 
         return purged_count

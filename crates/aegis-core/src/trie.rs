@@ -656,6 +656,77 @@ impl Trie {
 
         bytes
     }
+
+    /// Enumerate all active equivalence class keys and counts (where count > 0)
+    /// in policy order.
+    pub fn iter_classes(&self) -> Vec<(ClassKey, u32)> {
+        let mut results = Vec::new();
+        let d = self.d();
+        if d == 0 || self.nodes.is_empty() {
+            return results;
+        }
+        let mut current_levels = vec![0u32; d];
+        self.collect_classes(self.root as usize, 0, &mut current_levels, &mut results);
+        results
+    }
+
+    fn collect_classes(
+        &self,
+        node_idx: usize,
+        lvl: usize,
+        current: &mut [u32],
+        out: &mut Vec<(ClassKey, u32)>,
+    ) {
+        let d = self.d();
+        if node_idx >= self.nodes.len() {
+            return;
+        }
+        let node = &self.nodes[node_idx];
+        match node {
+            Node::Small { keys, children } => {
+                for (&code, &child) in keys.iter().zip(children.iter()) {
+                    current[lvl] = code;
+                    if lvl == d - 1 {
+                        let leaf_idx = child as usize;
+                        if leaf_idx < self.leaf_counts.len() {
+                            let cnt = self.leaf_counts[leaf_idx];
+                            if cnt > 0 {
+                                let mut policy_key = SmallVec::with_capacity(d);
+                                policy_key.resize(d, 0);
+                                for (l, &qi_idx) in self.level_order.iter().enumerate() {
+                                    policy_key[qi_idx] = current[l];
+                                }
+                                out.push((policy_key, cnt));
+                            }
+                        }
+                    } else {
+                        self.collect_classes(child as usize, lvl + 1, current, out);
+                    }
+                }
+            }
+            Node::Large { map } => {
+                for (&code, &child) in map {
+                    current[lvl] = code;
+                    if lvl == d - 1 {
+                        let leaf_idx = child as usize;
+                        if leaf_idx < self.leaf_counts.len() {
+                            let cnt = self.leaf_counts[leaf_idx];
+                            if cnt > 0 {
+                                let mut policy_key = SmallVec::with_capacity(d);
+                                policy_key.resize(d, 0);
+                                for (l, &qi_idx) in self.level_order.iter().enumerate() {
+                                    policy_key[qi_idx] = current[l];
+                                }
+                                out.push((policy_key, cnt));
+                            }
+                        }
+                    } else {
+                        self.collect_classes(child as usize, lvl + 1, current, out);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -704,6 +775,33 @@ mod tests {
 
         // Subtract saturating at 0
         assert_eq!(trie.subtract(&k2, 5), 0);
+    }
+
+    #[test]
+    fn test_trie_iter_classes_default_and_permuted() {
+        // Test default level order [0, 1, 2]
+        let mut trie1 = Trie::new(vec![0, 1, 2], 512 * 1024 * 1024);
+        let k1: ClassKey = smallvec![10, 20, 30];
+        let k2: ClassKey = smallvec![10, 20, 40];
+        trie1.insert_or_add(&k1, 5).unwrap();
+        trie1.insert_or_add(&k2, 8).unwrap();
+
+        let mut classes1 = trie1.iter_classes();
+        classes1.sort_by_key(|(k, _)| (k[0], k[1], k[2]));
+        assert_eq!(classes1.len(), 2);
+        assert_eq!(classes1[0], (k1.clone(), 5));
+        assert_eq!(classes1[1], (k2.clone(), 8));
+
+        // Test permuted level order [2, 0, 1]
+        let mut trie2 = Trie::new(vec![2, 0, 1], 512 * 1024 * 1024);
+        trie2.insert_or_add(&k1, 5).unwrap();
+        trie2.insert_or_add(&k2, 8).unwrap();
+
+        let mut classes2 = trie2.iter_classes();
+        classes2.sort_by_key(|(k, _)| (k[0], k[1], k[2]));
+        assert_eq!(classes2.len(), 2);
+        assert_eq!(classes2[0], (k1, 5));
+        assert_eq!(classes2[1], (k2, 8));
     }
 
     #[test]
