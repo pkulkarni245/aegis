@@ -1,0 +1,25 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app/ ./app/
+
+ENV PYTHONUNBUFFERED=1 \
+    BACKEND_CATALOG_URL=http://iceberg-rest:8182 \
+    PRIVACY_K_THRESHOLD=5.0 \
+    QUASI_IDENTIFIERS=age,hours_per_week,hours-per-week \
+    AWS_S3_ENDPOINT=http://minio:9000 \
+    AWS_ACCESS_KEY_ID=admin \
+    AWS_SECRET_ACCESS_KEY=password123
+
+EXPOSE 8181
+
+CMD ["uvicorn", "app.catalog_interceptor:app", "--host", "0.0.0.0", "--port", "8181"]

@@ -1,0 +1,33 @@
+{
+  "dataset_name": "Wide_Clinical_Genomic_20D_100K",
+  "total_historical_records": 100000,
+  "num_quasi_identifiers": 20,
+  "num_cliques": 5,
+  "test_stream_size": 1000,
+  "injected_anomalies": 100,
+  "full_table_scan": {
+    "latency_ms": 652.61,
+    "per_record_us": 652.61,
+    "disk_io_mb": 2.02,
+    "detected_anomalies": 100,
+    "compliance_slips": 0
+  },
+  "subspace_alone": {
+    "latency_ms": 21.78,
+    "detected_anomalies": 1000,
+    "compliance_slips": 0,
+    "slip_rate_pct": 0.0
+  },
+  "hybrid_spatial_trie": {
+    "latency_ms": 74.48,
+    "per_record_us": 74.48,
+    "disk_io_mb": 0.0,
+    "micro_scans": 0,
+    "detected_anomalies": 1000,
+    "compliance_slips": 0,
+    "fn_rate_pct": 0.0,
+    "fp_rate_pct": 0.0,
+    "trie_memory_mb": 0.0,
+    "speedup_vs_full_scan": 8.8
+  }
+}

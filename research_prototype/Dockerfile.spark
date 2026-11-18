@@ -1,0 +1,35 @@
+FROM apache/spark:3.5.1-python3
+
+USER root
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+COPY requirements-spark.txt .
+RUN pip3 install --no-cache-dir -r requirements-spark.txt
+
+COPY scripts/ ./scripts/
+
+# Pre-download Iceberg Spark runtime and AWS bundle jars to /opt/spark/jars
+ENV ICEBERG_VERSION=1.6.0
+ENV SPARK_VERSION=3.5_2.12
+ENV AWS_BUNDLE_VERSION=1.6.0
+
+RUN curl -sS -o /opt/spark/jars/iceberg-spark-runtime-${SPARK_VERSION}-${ICEBERG_VERSION}.jar \
+    https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-${SPARK_VERSION}/${ICEBERG_VERSION}/iceberg-spark-runtime-${SPARK_VERSION}-${ICEBERG_VERSION}.jar && \
+    curl -sS -o /opt/spark/jars/iceberg-aws-bundle-${AWS_BUNDLE_VERSION}.jar \
+    https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/${AWS_BUNDLE_VERSION}/iceberg-aws-bundle-${AWS_BUNDLE_VERSION}.jar
+
+ENV PYTHONUNBUFFERED=1 \
+    INTERCEPTOR_CATALOG_URI=http://catalog-interceptor:8181/v1 \
+    AWS_S3_ENDPOINT=http://minio:9000 \
+    AWS_ACCESS_KEY_ID=admin \
+    AWS_SECRET_ACCESS_KEY=password123 \
+    S3_WAREHOUSE=s3://warehouse/
+
+WORKDIR /workspace/scripts
+
+CMD ["tail", "-f", "/dev/null"]

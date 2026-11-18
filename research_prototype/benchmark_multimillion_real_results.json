@@ -1,0 +1,66 @@
+{
+  "dataset": "NYC_TLC_Yellow_Taxi_Trip_Records",
+  "official_source": "NYC Taxi and Limousine Commission / AWS CloudFront",
+  "total_records": 2964624,
+  "historical_records": 2371699,
+  "candidate_records": 592925,
+  "k_threshold": 5,
+  "quasi_identifiers": [
+    "PULocationID",
+    "DOLocationID",
+    "RatecodeID",
+    "passenger_count",
+    "payment_type",
+    "hour_of_day",
+    "distance_tier"
+  ],
+  "cliques": [
+    [
+      "PULocationID",
+      "DOLocationID"
+    ],
+    [
+      "passenger_count",
+      "RatecodeID"
+    ],
+    [
+      "hour_of_day",
+      "distance_tier"
+    ],
+    [
+      "payment_type",
+      "RatecodeID"
+    ]
+  ],
+  "lakehouse_parquet_files": 20,
+  "lakehouse_disk_bytes_mb": 7.07,
+  "ground_truth": {
+    "compliant_records": 335809,
+    "violations_flagged": 257116
+  },
+  "full_table_scan": {
+    "latency_ms": 3207.62,
+    "per_record_us": 5.4098,
+    "throughput_rec_sec": 184848.8,
+    "disk_io_mb": 7.07,
+    "compliant": 335809,
+    "violations": 257116
+  },
+  "hybrid_spatial_trie": {
+    "audit_latency_ms": 2399.59,
+    "per_record_us": 4.047,
+    "throughput_rec_sec": 247094.0,
+    "disk_io_mb": 0.0,
+    "micro_scans": 0,
+    "compliant": 335809,
+    "violations": 257116,
+    "exact_agreement": true,
+    "false_negatives": 0,
+    "false_positives": 0,
+    "trie_classes_stored": 558450,
+    "trie_nodes": 1182962,
+    "trie_memory_mb": 270.76,
+    "manifest_build_ms": 13979.71,
+    "speedup_vs_full_scan": 1.34
+  }
+}

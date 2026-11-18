@@ -1,0 +1,178 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 365" width="960" height="365">
+  <rect width="960" height="365" fill="#FFFFFF"/>
+  
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#111827"/>
+    </marker>
+    <marker id="arrow-navy" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1E3A8A"/>
+    </marker>
+    <marker id="arrow-crimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#991B1B"/>
+    </marker>
+  </defs>
+  <style>
+    text {
+      font-family: 'Liberation Serif', 'Times New Roman', Times, Georgia, serif;
+      fill: #111827;
+    }
+    .sans {
+      font-family: 'Liberation Sans', 'Helvetica Neue', Arial, sans-serif;
+    }
+    .mono {
+      font-family: 'Liberation Mono', 'Courier New', monospace;
+    }
+    .title {
+      font-size: 14.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .subtitle {
+      font-size: 12.5px;
+      font-weight: bold;
+      fill: #111827;
+    }
+    .label {
+      font-size: 11px;
+      fill: #111827;
+    }
+    .small {
+      font-size: 10px;
+      fill: #374151;
+    }
+    .caption {
+      font-size: 9.5px;
+      fill: #4B5563;
+    }
+    .box {
+      fill: #FFFFFF;
+      stroke: #111827;
+      stroke-width: 1.2;
+    }
+    .box-accent {
+      fill: #F3F4F6;
+      stroke: #1E3A8A;
+      stroke-width: 1.4;
+    }
+    .box-warn {
+      fill: #FEF2F2;
+      stroke: #991B1B;
+      stroke-width: 1.3;
+    }
+    .box-muted {
+      fill: #F9FAFB;
+      stroke: #9CA3AF;
+      stroke-width: 1;
+    }
+    .line-solid {
+      stroke: #111827;
+      stroke-width: 1.2;
+      fill: none;
+    }
+    .line-navy {
+      stroke: #1E3A8A;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .line-crimson {
+      stroke: #991B1B;
+      stroke-width: 1.6;
+      fill: none;
+    }
+    .axis {
+      stroke: #111827;
+      stroke-width: 1;
+      fill: none;
+    }
+    .grid {
+      stroke: #E5E7EB;
+      stroke-width: 1;
+      stroke-dasharray: 3,3;
+      fill: none;
+    }
+  </style>
+
+
+  <rect x="20" y="16" width="920" height="330" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1"/>
+
+  <!-- Steady-State Plateau Shaded Band (324.9 MB to 346.4 MB from iter 10,000 to 50,000) -->
+  <rect x="242.0" y="122.3" width="608.0" height="20.89999999999999" fill="#DBEAFE" opacity="0.55"/>
+  <text x="439.6" y="114.3" text-anchor="middle" class="caption" fill="#1E3A8A" font-weight="bold">Steady-State RSS Drift Band: [324.9, 346.4] MB (+6.25% across final 4,000,000 rows)</text>
+
+  <!-- Grid & Axes -->
+  <line x1="90" y1="265" x2="850" y2="265" class="axis"/>
+  <line x1="90" y1="70" x2="90" y2="265" class="axis"/>
+  <line x1="850" y1="70" x2="850" y2="265" class="axis"/>
+
+  <line x1="90" y1="216.2" x2="850" y2="216.2" class="grid"/>
+  <line x1="90" y1="167.5" x2="850" y2="167.5" class="grid"/>
+  <line x1="90" y1="118.8" x2="850" y2="118.8" class="grid"/>
+  <line x1="90" y1="70.0" x2="850" y2="70.0" class="grid"/>
+
+  <!-- Left Y Axis Ticks (RSS MB) -->
+  <text x="82" y="269" text-anchor="end" class="mono caption">200 MB</text>
+  <text x="82" y="220.2" text-anchor="end" class="mono caption">250 MB</text>
+  <text x="82" y="171.5" text-anchor="end" class="mono caption">300 MB</text>
+  <text x="82" y="122.8" text-anchor="end" class="mono caption">350 MB</text>
+  <text x="82" y="74.0" text-anchor="end" class="mono caption">400 MB</text>
+  <text x="34" y="165" text-anchor="middle" class="small" fill="#1E3A8A" font-weight="bold" transform="rotate(-90 34 165)">Process Memory RSS (MB)</text>
+
+  <!-- Right Y Axis Ticks (Cumulative Evaluated Rows) -->
+  <text x="858" y="269" text-anchor="start" class="mono caption">0.0M</text>
+  <text x="858" y="220.2" text-anchor="start" class="mono caption">1.25M</text>
+  <text x="858" y="171.5" text-anchor="start" class="mono caption">2.50M</text>
+  <text x="858" y="122.8" text-anchor="start" class="mono caption">3.75M</text>
+  <text x="858" y="74.0" text-anchor="start" class="mono caption">5.00M</text>
+  <text x="918" y="165" text-anchor="middle" class="small" fill="#4B5563" font-weight="bold" transform="rotate(90 918 165)">Cumulative Evaluated Rows</text>
+
+  <!-- X Axis Ticks (Batches) -->
+  <line x1="242.0" y1="265" x2="242.0" y2="270" class="axis"/>
+  <line x1="394.0" y1="265" x2="394.0" y2="270" class="axis"/>
+  <line x1="546.0" y1="265" x2="546.0" y2="270" class="axis"/>
+  <line x1="698.0" y1="265" x2="698.0" y2="270" class="axis"/>
+  <line x1="850.0" y1="265" x2="850.0" y2="270" class="axis"/>
+
+  <text x="90" y="282" text-anchor="middle" class="mono caption">0</text>
+  <text x="242.0" y="282" text-anchor="middle" class="mono caption">10k</text>
+  <text x="394.0" y="282" text-anchor="middle" class="mono caption">20k</text>
+  <text x="546.0" y="282" text-anchor="middle" class="mono caption">30k</text>
+  <text x="698.0" y="282" text-anchor="middle" class="mono caption">40k</text>
+  <text x="850.0" y="282" text-anchor="middle" class="mono caption">50k</text>
+  <text x="470" y="298" text-anchor="middle" class="small">Streaming Evaluation Batches (100 rows/batch; 199 restarts, 499 write faults)</text>
+
+  <!-- Data Series -->
+  <polyline points="97.6,191.7 128.0,189.9 166.0,161.5 242.0,142.2 318.0,140.5 394.0,142.9 470.0,143.2 546.0,134.1 622.0,140.4 698.0,122.4 774.0,130.4 850.0,122.3" class="line-navy"/>
+  <polyline points="97.6,263.1 128.0,255.2 166.0,245.5 242.0,226.0 318.0,206.5 394.0,187.0 470.0,167.5 546.0,148.0 622.0,128.5 698.0,109.0 774.0,89.5 850.0,70.0" stroke="#4B5563" stroke-width="1.6" stroke-dasharray="4,3" fill="none"/>
+
+  <circle cx="97.6" cy="191.7" r="3.5" fill="#1E3A8A"/>
+  <circle cx="128.0" cy="189.9" r="3.5" fill="#1E3A8A"/>
+  <circle cx="166.0" cy="161.5" r="3.5" fill="#1E3A8A"/>
+  <circle cx="242.0" cy="142.2" r="3.5" fill="#1E3A8A"/>
+  <circle cx="318.0" cy="140.5" r="3.5" fill="#1E3A8A"/>
+  <circle cx="394.0" cy="142.9" r="3.5" fill="#1E3A8A"/>
+  <circle cx="470.0" cy="143.2" r="3.5" fill="#1E3A8A"/>
+  <circle cx="546.0" cy="134.1" r="3.5" fill="#1E3A8A"/>
+  <circle cx="622.0" cy="140.4" r="3.5" fill="#1E3A8A"/>
+  <circle cx="698.0" cy="122.4" r="3.5" fill="#1E3A8A"/>
+  <circle cx="774.0" cy="130.4" r="3.5" fill="#1E3A8A"/>
+  <circle cx="850.0" cy="122.3" r="3.5" fill="#1E3A8A"/>
+  <rect x="94.6" y="260.1" width="6" height="6" fill="#4B5563"/>
+  <rect x="125.0" y="252.2" width="6" height="6" fill="#4B5563"/>
+  <rect x="163.0" y="242.5" width="6" height="6" fill="#4B5563"/>
+  <rect x="239.0" y="223.0" width="6" height="6" fill="#4B5563"/>
+  <rect x="315.0" y="203.5" width="6" height="6" fill="#4B5563"/>
+  <rect x="391.0" y="184.0" width="6" height="6" fill="#4B5563"/>
+  <rect x="467.0" y="164.5" width="6" height="6" fill="#4B5563"/>
+  <rect x="543.0" y="145.0" width="6" height="6" fill="#4B5563"/>
+  <rect x="619.0" y="125.5" width="6" height="6" fill="#4B5563"/>
+  <rect x="695.0" y="106.0" width="6" height="6" fill="#4B5563"/>
+  <rect x="771.0" y="86.5" width="6" height="6" fill="#4B5563"/>
+  <rect x="847.0" y="67.0" width="6" height="6" fill="#4B5563"/>
+
+  <!-- Annotations & Legend -->
+  <circle cx="100" cy="326" r="3.5" fill="#1E3A8A"/>
+  <text x="110" y="330" class="caption" font-weight="bold">Process Memory RSS (MB): Buffer cache warm-up (0 - 10k), then flat drift band</text>
+  <rect x="580" y="322.8" width="6.4" height="6.4" fill="#4B5563"/>
+  <text x="592" y="330" class="caption" font-weight="bold">Cumulative Stream Admissions (5,000,000 rows)</text>
+</svg>

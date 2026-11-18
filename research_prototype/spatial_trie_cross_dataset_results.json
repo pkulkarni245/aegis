@@ -1,0 +1,85 @@
+{
+  "datasets": [
+    {
+      "dataset": "UCI_Adult_Census",
+      "total_stream": 550,
+      "injected_anomalies": 50,
+      "safe_records": 500,
+      "subspace": {
+        "detected": 3,
+        "compliance_slips": 47,
+        "slip_rate_pct": 94.0,
+        "latency_ms": 2.7
+      },
+      "hybrid_spatial_trie": {
+        "detected": 50,
+        "compliance_slips": 0,
+        "false_positives": 0,
+        "fn_rate_pct": 0.0,
+        "fp_rate_pct": 0.0,
+        "micro_scans": 0,
+        "trie_memory_kb": 2768.2,
+        "latency_ms": 3.12,
+        "speedup_vs_full_scan": 3.5
+      },
+      "full_table_scan": {
+        "detected": 50,
+        "latency_ms": 10.97
+      }
+    },
+    {
+      "dataset": "Clinical_Inpatient_Records",
+      "total_stream": 550,
+      "injected_anomalies": 50,
+      "safe_records": 500,
+      "subspace": {
+        "detected": 0,
+        "compliance_slips": 50,
+        "slip_rate_pct": 100.0,
+        "latency_ms": 4.62
+      },
+      "hybrid_spatial_trie": {
+        "detected": 50,
+        "compliance_slips": 0,
+        "false_positives": 0,
+        "fn_rate_pct": 0.0,
+        "fp_rate_pct": 0.0,
+        "micro_scans": 0,
+        "trie_memory_kb": 1578.05,
+        "latency_ms": 4.97,
+        "speedup_vs_full_scan": 8.1
+      },
+      "full_table_scan": {
+        "detected": 50,
+        "latency_ms": 40.46
+      }
+    },
+    {
+      "dataset": "PaySim_Financial_Transactions",
+      "total_stream": 550,
+      "injected_anomalies": 50,
+      "safe_records": 500,
+      "subspace": {
+        "detected": 0,
+        "compliance_slips": 50,
+        "slip_rate_pct": 100.0,
+        "latency_ms": 2.1
+      },
+      "hybrid_spatial_trie": {
+        "detected": 50,
+        "compliance_slips": 0,
+        "false_positives": 0,
+        "fn_rate_pct": 0.0,
+        "fp_rate_pct": 0.0,
+        "micro_scans": 0,
+        "trie_memory_kb": 1114.45,
+        "latency_ms": 2.35,
+        "speedup_vs_full_scan": 4.3
+      },
+      "full_table_scan": {
+        "detected": 50,
+        "latency_ms": 10.15
+      }
+    }
+  ]
+}

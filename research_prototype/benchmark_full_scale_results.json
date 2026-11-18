@@ -1,0 +1,42 @@
+{
+  "dataset": "UCI_Diabetes_130_US_Hospitals",
+  "total_records": 101766,
+  "historical_records": 81412,
+  "candidate_records": 20354,
+  "k_threshold": 5,
+  "qi_columns": [
+    "race",
+    "gender",
+    "age",
+    "admission_type_id",
+    "time_in_hospital_binned",
+    "num_lab_procedures_binned",
+    "num_medications_binned",
+    "metformin",
+    "insulin"
+  ],
+  "ground_truth": {
+    "compliant": 15702,
+    "violations": 4652
+  },
+  "full_table_scan": {
+    "latency_ms": 390.2,
+    "disk_io_mb": 2.8,
+    "compliant": 15702,
+    "violations": 4652,
+    "matches_ground_truth": true
+  },
+  "hybrid_spatial_trie": {
+    "eval_latency_ms": 195.17,
+    "build_latency_ms": 575.03,
+    "disk_io_mb": 0.0,
+    "compliant": 15702,
+    "violations": 4652,
+    "matches_ground_truth": true,
+    "false_negatives": 0,
+    "false_positives": 0,
+    "trie_memory_mb": 8.36,
+    "bits_per_dim": 16,
+    "speedup": 2.0
+  }
+}
