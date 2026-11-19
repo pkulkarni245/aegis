@@ -19,7 +19,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install maturin "pyarrow>=15" "duckdb>=1.1" PyYAML jsonschema prometheus_client "cryptography>=42.0" "deltalake>=0.17" pytest pytest-timeout hypothesis ruff mypy numpy
+          pip install maturin "pyarrow>=15" "duckdb>=1.1,<2" PyYAML jsonschema prometheus_client "cryptography>=42.0" "deltalake>=0.17" pytest pytest-timeout hypothesis ruff mypy numpy
       - name: Build extension
         run: pip install --no-build-isolation --no-deps .
       - name: Run differential harness (1,000,000 cases)
