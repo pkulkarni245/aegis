@@ -720,7 +720,8 @@ class DuckDBAdapter(StorageAdapter):
             return 0
         placeholders = ", ".join(["?"] * len(row_ids))
         con.execute(
-            f"DELETE FROM {self.quarantine_schema}.{q_table} WHERE _aegis_row_id IN ({placeholders})",
+            f"DELETE FROM {self.quarantine_schema}.{q_table} "
+            f"WHERE _aegis_row_id IN ({placeholders})",
             [str(r) for r in row_ids],
         )
         return len(row_ids)

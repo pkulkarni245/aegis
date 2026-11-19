@@ -187,9 +187,7 @@ impl CliqueIntervalIndex {
     /// Evaluates whether a point is in a spatial void on this clique (LLR-S1-031..032).
     /// Returns `(is_void, candidates_scanned)`.
     pub fn evaluate_point(&self, point: &[OrderingKey]) -> (bool, usize) {
-        if point.len() != self.columns.len()
-            || self.starts.is_empty()
-            || self.unit_boxes.is_empty()
+        if point.len() != self.columns.len() || self.starts.is_empty() || self.unit_boxes.is_empty()
         {
             return (false, 0);
         }
@@ -199,15 +197,11 @@ impl CliqueIntervalIndex {
         // it is impossible for any unit box to contain it. Reject immediately as spatial void.
         for (i, &pt) in point.iter().enumerate() {
             match (self.domains[i], pt) {
-                (DimensionDomain::Int { lo, hi }, OrderingKey::Int(v)) => {
-                    if v < lo || v > hi {
-                        return (true, 0);
-                    }
+                (DimensionDomain::Int { lo, hi }, OrderingKey::Int(v)) if v < lo || v > hi => {
+                    return (true, 0);
                 }
-                (DimensionDomain::Float { lo, hi }, OrderingKey::Float(v)) => {
-                    if v < lo || v > hi {
-                        return (true, 0);
-                    }
+                (DimensionDomain::Float { lo, hi }, OrderingKey::Float(v)) if v < lo || v > hi => {
+                    return (true, 0);
                 }
                 _ => {}
             }
@@ -690,18 +684,16 @@ pub fn compute_batch_bounds(
             if let Ok(vals) = ingest_array_column(batch.column(idx), qi.qi_type, &qi.column) {
                 let mut min_val: Option<Value> = None;
                 let mut max_val: Option<Value> = None;
-                for v_res in vals {
-                    if let Ok(v) = v_res {
-                        if !v.is_null() && v.ordering_key().is_some() {
-                            min_val = match min_val {
-                                None => Some(v.clone()),
-                                Some(curr) => Some(if v < curr { v.clone() } else { curr }),
-                            };
-                            max_val = match max_val {
-                                None => Some(v.clone()),
-                                Some(curr) => Some(if v > curr { v.clone() } else { curr }),
-                            };
-                        }
+                for v in vals.into_iter().flatten() {
+                    if !v.is_null() && v.ordering_key().is_some() {
+                        min_val = match min_val {
+                            None => Some(v.clone()),
+                            Some(curr) => Some(if v < curr { v.clone() } else { curr }),
+                        };
+                        max_val = match max_val {
+                            None => Some(v.clone()),
+                            Some(curr) => Some(if v > curr { v.clone() } else { curr }),
+                        };
                     }
                 }
                 bounds.insert(qi.column.clone(), (min_val, max_val));

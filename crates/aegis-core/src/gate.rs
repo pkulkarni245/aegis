@@ -550,9 +550,7 @@ impl<'a> GateEvaluator<'a> {
             if !has_invalid_value && !has_missing_anchor {
                 if let Some(ek_idx) = entity_col_idx {
                     let col = batch.column(ek_idx);
-                    if col.is_null(row_idx)
-                        || extract_entity_token(col, row_idx).is_none()
-                    {
+                    if col.is_null(row_idx) || extract_entity_token(col, row_idx).is_none() {
                         has_missing_anchor = true;
                     }
                 }

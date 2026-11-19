@@ -655,4 +655,4 @@ class DeltaAdapter(StorageAdapter):
             self._quarantine_table = DeltaTable(
                 self._quarantine_uri, storage_options=self._storage_options
             )
-        return removed
+        return int(removed)

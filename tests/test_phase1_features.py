@@ -521,22 +521,24 @@ def test_entity_model_int64_anchor_extraction(tmp_path: Path) -> None:
     # Now distinct entities in cohort = 101, 102, 103 = 3 >= 3 -> should admit!
     rows2 = [{"age": 30, "zip": "94107", "patient_id": 103}]
     b2 = pa.RecordBatch.from_pylist(rows2, schema=schema)
-    res2 = gate.admit(b2, "b2")
+    gate.admit(b2, "b2")
     # Batch 2 has 1 row; since c_hist in storage is 0 (quarantine holds 101, 102),
     # but release reconciliation or future rows can admit when k is reached.
     gate.close()
 
 
 def test_stage1_incremental_bounds_expansion_and_cross_check(tmp_path: Path) -> None:
-    """Verify Stage 1 expands bounds upon commit and avoids false voids with cross_check='always'."""
+    """Verify Stage 1 expands bounds on commit and avoids false voids (cross_check='always')."""
     from aegis.adapters.memory import MemoryAdapter
 
-    schema = pa.schema([
-        ("subject_token", pa.string()),
-        ("zip_code", pa.int64()),
-        ("age", pa.int64()),
-        ("diagnosis", pa.string()),
-    ])
+    schema = pa.schema(
+        [
+            ("subject_token", pa.string()),
+            ("zip_code", pa.int64()),
+            ("age", pa.int64()),
+            ("diagnosis", pa.string()),
+        ]
+    )
 
     policy_data: dict[str, Any] = {
         "policy_version": "1.0.0",
@@ -558,14 +560,25 @@ def test_stage1_incremental_bounds_expansion_and_cross_check(tmp_path: Path) -> 
             "cliques": [["age", "zip_code"]],
             "cross_check": {"mode": "always"},
         },
-        "event_attestation": {"attested_by": "s", "attested_at": "2026-10-15T00:00:00Z", "reason": "test"},
-        "enforcement": {"approved_by": "a", "approved_at": "2026-10-15T00:00:00Z", "strict_enforcement": True},
+        "event_attestation": {
+            "attested_by": "s",
+            "attested_at": "2026-10-15T00:00:00Z",
+            "reason": "test",
+        },
+        "enforcement": {
+            "approved_by": "a",
+            "approved_at": "2026-10-15T00:00:00Z",
+            "strict_enforcement": True,
+        },
     }
     policy = Policy.load(policy_data)
 
     def make_rows(n: int, zip_c: int, age: int, tag: str) -> pa.RecordBatch:
         return pa.RecordBatch.from_pylist(
-            [{"subject_token": f"{tag}_{i}", "zip_code": zip_c, "age": age, "diagnosis": "x"} for i in range(n)],
+            [
+                {"subject_token": f"{tag}_{i}", "zip_code": zip_c, "age": age, "diagnosis": "x"}
+                for i in range(n)
+            ],
             schema=schema,
         )
 
@@ -581,7 +594,7 @@ def test_stage1_incremental_bounds_expansion_and_cross_check(tmp_path: Path) -> 
     )
     gate.open()
 
-    # With empty initial bounds, evaluate of baseline class (c_hist=5) must NOT raise IndexInconsistencyError
+    # With empty initial bounds, baseline class (c_hist=5) must NOT raise IndexInconsistencyError
     r0 = gate.admit(make_rows(1, 10000, 30, "dup"), "b0")
     assert r0.verdict == BatchVerdict.APPROVED
 
@@ -599,5 +612,3 @@ def test_stage1_incremental_bounds_expansion_and_cross_check(tmp_path: Path) -> 
     assert r2.verdict == BatchVerdict.APPROVED
 
     gate.close()
-
-

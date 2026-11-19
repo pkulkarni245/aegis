@@ -120,17 +120,18 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
 
         # Forward upstream - Invariant I2 (Increment-After-Commit)
         success = self._forward_upstream("POST", body)
-        if success and staged_plan is not None:
+        if success and staged_plan is not None and self.server.gate.engine is not None:
             with self.server.gate._commit_lock:
+                engine = self.server.gate.engine
                 batch_id = f"iceberg-{int(time.time() * 1000000)}"
-                self.server.gate.engine.apply(staged_plan, batch_id)
+                engine.apply(staged_plan, batch_id)
                 if self.server.gate._ledger is not None:
                     self.server.gate._ledger.append_entry(
                         event_type="ADMIT",
                         batch_id=batch_id,
-                        policy_hash=self.server.gate.engine.policy_hash(),
-                        watermark_before=self.server.gate.engine.watermark(),
-                        watermark_after=self.server.gate.engine.watermark(),
+                        policy_hash=engine.policy_hash(),
+                        watermark_before=engine.watermark(),
+                        watermark_after=engine.watermark(),
                         counts=dict(staged_plan.counts),
                         reasons={},
                     )
@@ -176,7 +177,7 @@ class IcebergProxyHandler(BaseHTTPRequestHandler):
                     self.send_header(hk, hv)
                 self.end_headers()
                 self.wfile.write(resp_data)
-                return 200 <= resp.status < 300
+                return bool(200 <= resp.status < 300)
         except urllib.error.HTTPError as he:
             err_data = he.read()
             self.send_response(he.code)
