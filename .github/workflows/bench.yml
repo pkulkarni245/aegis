@@ -21,6 +21,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install maturin "pyarrow>=15" "duckdb>=1.1,<2" PyYAML jsonschema prometheus_client "cryptography>=42.0" "deltalake>=0.17" pytest pytest-timeout hypothesis ruff mypy numpy
       - name: Build extension
-        run: pip install --no-build-isolation --no-deps .
+        run: pip install --no-build-isolation --no-deps -e .
       - name: Run benchmark protocol
         run: python benchmarks/run_protocol.py --output benchmarks/reports/benchmark_latest.json
