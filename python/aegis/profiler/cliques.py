@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
@@ -38,7 +38,7 @@ def is_stage1_eligible(arrow_type: pa.DataType) -> bool:
     )
 
 
-def discretize_column(col: pa.Array, num_bins: int = 32) -> np.ndarray:
+def discretize_column(col: pa.Array, num_bins: int = 32) -> np.ndarray[Any, Any]:
     """Discretize column into up to 32 equal-frequency bins (nulls form bin -1)."""
     n = len(col)
     if n == 0:
@@ -83,7 +83,7 @@ def discretize_column(col: pa.Array, num_bins: int = 32) -> np.ndarray:
     return bins
 
 
-def compute_entropy(b: np.ndarray) -> float:
+def compute_entropy(b: np.ndarray[Any, Any]) -> float:
     """Compute Shannon entropy H(X) in bits from discrete bins."""
     n = len(b)
     if n == 0:
@@ -93,7 +93,7 @@ def compute_entropy(b: np.ndarray) -> float:
     return float(-np.sum(probs * np.log2(probs)))
 
 
-def compute_mutual_information(b1: np.ndarray, b2: np.ndarray) -> float:
+def compute_mutual_information(b1: np.ndarray[Any, Any], b2: np.ndarray[Any, Any]) -> float:
     """Compute Mutual Information I(X; Y) in bits from discrete bins."""
     n = len(b1)
     if n == 0:
@@ -118,7 +118,7 @@ def compute_mutual_information(b1: np.ndarray, b2: np.ndarray) -> float:
 
 
 def compute_nmi_matrix(
-    discretized_cols: list[np.ndarray],
+    discretized_cols: list[np.ndarray[Any, Any]],
     col_names: list[str],
 ) -> dict[tuple[str, str], float]:
     """Compute pairwise NMI matrix over columns per LLR-CLQ-001."""
@@ -158,7 +158,7 @@ def compute_clique_cover(
         return [[eligible_qis[0]]]
 
     # Discretize eligible columns
-    discretized: list[np.ndarray] = []
+    discretized: list[np.ndarray[Any, Any]] = []
     for col_name in eligible_qis:
         arr = sample_table[col_name].combine_chunks()
         discretized.append(discretize_column(arr, num_bins=32))

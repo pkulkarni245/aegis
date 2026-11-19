@@ -58,7 +58,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Build extension
-        run: pip install --no-build-isolation --no-deps .
+        run: pip install --no-build-isolation --no-deps -e .
 
       - name: Python linting
         run: ruff check python tests
