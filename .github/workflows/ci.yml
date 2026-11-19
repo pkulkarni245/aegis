@@ -3,8 +3,25 @@ name: CI
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'medium_article/**'
+      - 'demo/**'
+      - 'paper/**'
+      - 'research_prototype/**'
+      - 'docs/**'
+      - '*.md'
+      - '*.pdf'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - 'medium_article/**'
+      - 'demo/**'
+      - 'paper/**'
+      - 'research_prototype/**'
+      - 'docs/**'
+      - '*.md'
+      - '*.pdf'
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -29,7 +46,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install maturin "pyarrow>=15" "duckdb>=1.1" PyYAML jsonschema prometheus_client pytest pytest-timeout hypothesis ruff mypy numpy
+          pip install maturin "pyarrow>=15" "duckdb>=1.1" PyYAML jsonschema prometheus_client "cryptography>=42.0" "deltalake>=0.17" pytest pytest-timeout hypothesis ruff mypy numpy
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
@@ -41,7 +58,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Build extension
-        run: maturin develop --release
+        run: pip install --no-build-isolation --no-deps .
 
       - name: Python linting
         run: ruff check python tests

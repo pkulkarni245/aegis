@@ -86,7 +86,6 @@ pub fn process_qi_value(val: &Value, qi: &QuasiIdentifier) -> Result<Value, Core
     generalize_value(&norm, qi.generalize.as_ref())
 }
 
-
 /// Stage 2 streaming builder (LLR-BLD-001..003, AEG-IDX-008).
 pub struct Stage2Builder {
     policy: Policy,

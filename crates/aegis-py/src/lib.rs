@@ -680,7 +680,9 @@ impl Engine {
 
     fn export_class_counts(&self, py: Python<'_>) -> PyResult<Vec<(String, u32)>> {
         let inner = self.inner.clone();
-        catch_and_map(py, move || py.detach(move || Ok(inner.export_class_counts())))
+        catch_and_map(py, move || {
+            py.detach(move || Ok(inner.export_class_counts()))
+        })
     }
 
     #[pyo3(signature = (batch, batch_id, *, batch_id_column = false, path = "auto", release = false))]

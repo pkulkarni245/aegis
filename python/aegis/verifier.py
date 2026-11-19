@@ -72,7 +72,7 @@ class IndexVerificationReport:
 
 
 def verify_index(gate: AegisGate) -> IndexVerificationReport:
-    """Recompute class counts from storage and compare bidirectionally against Stage 2 trie (AEG-ENF-004)."""
+    """Recompute storage class counts and compare bidirectionally against Stage 2 (AEG-ENF-004)."""
     if not gate.is_open or gate.engine is None:
         raise RuntimeError("Gate must be open to verify index")
 
@@ -158,7 +158,7 @@ def verify_index(gate: AegisGate) -> IndexVerificationReport:
             len(undercounted),
         )
 
-    is_valid = (len(overcounted) == 0 and len(undercounted) == 0 and phantom_trie_classes == 0)
+    is_valid = len(overcounted) == 0 and len(undercounted) == 0 and phantom_trie_classes == 0
 
     return IndexVerificationReport(
         valid=is_valid,

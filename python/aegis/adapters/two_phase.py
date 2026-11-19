@@ -299,4 +299,4 @@ class TwoPhaseAdapter(StorageAdapter):
                 if keep_indices
                 else self._quarantine_table.slice(0, 0)
             )
-        return removed
+        return int(removed)

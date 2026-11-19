@@ -961,12 +961,16 @@ class AegisGate:
                 try:
                     self._snapshotter.write_snapshot_now()
                 except Exception as snap_exc:
-                    if self.policy.mode == "ENFORCE" and getattr(self._snapshotter, "strict", False):
+                    if self.policy.mode == "ENFORCE" and getattr(
+                        self._snapshotter, "strict", False
+                    ):
                         try:
                             self.engine.undo_retract(rb)
                         except Exception:
                             pass
-                        raise CommitFailedError(f"Failed to persist pre-deletion snapshot: {snap_exc}") from snap_exc
+                        raise CommitFailedError(
+                            f"Failed to persist pre-deletion snapshot: {snap_exc}"
+                        ) from snap_exc
 
             # 2. Delete in storage
             try:
@@ -984,7 +988,7 @@ class AegisGate:
                     pass  # Safe: staying decremented is safe per AEG-DEL-001
                 raise CommitFailedError(f"Storage delete failed during retract: {exc}") from exc
 
-            # 3. Advance watermark and write post-retraction snapshot to avoid replay double-decrement
+            # 3. Advance watermark and write post-retraction snapshot to avoid replay double-dec.
             if hasattr(self.engine, "set_watermark"):
                 self.engine.set_watermark(commit_res.new_watermark)
             if self._snapshotter is not None:

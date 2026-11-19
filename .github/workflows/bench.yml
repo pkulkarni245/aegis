@@ -1,8 +1,6 @@
 name: Benchmarks
 
 on:
-  schedule:
-    - cron: '0 4 * * 0' # weekly
   workflow_dispatch:
 
 jobs:
@@ -21,8 +19,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install maturin "pyarrow>=15" "duckdb>=1.1" PyYAML jsonschema prometheus_client pytest pytest-timeout hypothesis ruff mypy numpy
+          pip install maturin "pyarrow>=15" "duckdb>=1.1" PyYAML jsonschema prometheus_client "cryptography>=42.0" "deltalake>=0.17" pytest pytest-timeout hypothesis ruff mypy numpy
       - name: Build extension
-        run: maturin develop --release
+        run: pip install --no-build-isolation --no-deps .
       - name: Run benchmark protocol
         run: python benchmarks/run_protocol.py --output benchmarks/reports/benchmark_latest.json

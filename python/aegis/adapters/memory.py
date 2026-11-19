@@ -335,7 +335,7 @@ class MemoryAdapter(StorageAdapter):
                 self._quarantine_table = self._quarantine_table.take(keep_indices)
             else:
                 self._quarantine_table = self._quarantine_table.slice(0, 0)
-        return removed
+        return int(removed)
 
     def stream_changes(self, since: str, columns: Sequence[str]) -> Iterator[ChangeSet]:
         since_ver = int(since) if since.isdigit() else -1
