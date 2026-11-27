@@ -16,6 +16,7 @@ use crate::error::CoreError;
 use crate::gate::{EvalOptions, RowReason, RowVerdict};
 use crate::policy::{compute_schema_signature_bytes, IdentifierForm, OperatingMode, Policy};
 use crate::value::Value;
+use crate::vault::{encrypt_vault_entry, VaultContext};
 
 /// Holds the output batches built after gate evaluation.
 #[derive(Debug, Clone, PartialEq)]
@@ -285,6 +286,39 @@ pub fn build_output_batches(
     class_keys: &[Option<ClassKey>],
     options: &EvalOptions,
 ) -> Result<OutputBatches, CoreError> {
+    build_output_batches_with_vault(
+        input_batch,
+        batch_id,
+        policy,
+        policy_hash,
+        audit_key,
+        row_verdicts,
+        row_reasons,
+        evaluated_qi_values,
+        None,
+        class_keys,
+        options,
+        None,
+    )
+}
+
+/// Builds the admitted, quarantined, and spooled output RecordBatches with optional
+/// encrypted raw-QI vault envelopes (`_aegis_raw_vault`) on quarantined rows.
+#[allow(clippy::too_many_arguments)]
+pub fn build_output_batches_with_vault(
+    input_batch: &RecordBatch,
+    batch_id: &str,
+    policy: &Policy,
+    policy_hash: &str,
+    audit_key: Option<&[u8]>,
+    row_verdicts: &[RowVerdict],
+    row_reasons: &[RowReason],
+    evaluated_qi_values: &[Option<Vec<Value>>],
+    normalized_qi_values: Option<&[Option<Vec<Value>>]>,
+    class_keys: &[Option<ClassKey>],
+    options: &EvalOptions,
+    vault_ctx: Option<&VaultContext<'_>>,
+) -> Result<OutputBatches, CoreError> {
     let num_rows = input_batch.num_rows();
     if num_rows == 0 {
         return Ok(OutputBatches {
@@ -544,6 +578,29 @@ pub fn build_output_batches(
             rel_b_builder.append_null();
         }
         columns.push(Arc::new(rel_b_builder.finish()) as ArrayRef);
+
+        // _aegis_raw_vault (opt-in encrypted raw-QI tuple for boundary-shift rescue)
+        if policy.quarantine.encrypted_raw_vault {
+            fields.push(Arc::new(Field::new(
+                "_aegis_raw_vault",
+                DataType::Utf8,
+                true,
+            )));
+            let mut vault_builder = StringBuilder::with_capacity(q_len, q_len * 256);
+            let now_secs = (now_micros / 1_000_000).max(0) as u64;
+            for &orig_idx in &quarantined_indices {
+                if let (Some(vctx), Some(norm_rows)) = (vault_ctx, normalized_qi_values) {
+                    if let Some(norm_vals) = &norm_rows[orig_idx] {
+                        let rid = format!("{batch_id}:{orig_idx}");
+                        let enc = encrypt_vault_entry(norm_vals, vctx, &rid, now_secs)?;
+                        vault_builder.append_value(enc);
+                        continue;
+                    }
+                }
+                vault_builder.append_null();
+            }
+            columns.push(Arc::new(vault_builder.finish()) as ArrayRef);
+        }
 
         let schema = Arc::new(Schema::new(fields));
         Some(RecordBatch::try_new(schema, columns).map_err(|e| {

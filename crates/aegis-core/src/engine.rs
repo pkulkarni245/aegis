@@ -1,6 +1,7 @@
 //! Engine core: owns state, locks, build, snapshot, spool, degraded mode, and apply.
 //! (AEG-GATE-002, AEG-CON-003, LLR-ENG-001..006, LLR-SNP-001..003, LLR-SPL-001..005).
 
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -10,7 +11,8 @@ use std::sync::Arc;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use arrow_array::cast::AsArray;
-use arrow_array::RecordBatch;
+use arrow_array::{Array, ArrayRef, RecordBatch};
+use arrow_schema::Schema;
 use chrono::Utc;
 use hashbrown::HashMap;
 use parking_lot::RwLock;
@@ -27,10 +29,12 @@ use crate::gate::{EvalOptions, EvaluationPlan, GateEvaluator, QuarantineDelta};
 use crate::generalize::generalize_value;
 use crate::ingest::ingest_array_column;
 use crate::normalize::normalize_value;
+use crate::output::values_to_arrow_array;
 use crate::policy::{compute_policy_hash, compute_schema_signature, to_hex, Policy, SubjectModel};
 use crate::stage1::{morton_encode, Stage1Index};
 use crate::trie::Trie;
 use crate::value::Value;
+use crate::vault::{decrypt_vault_entry, VaultContext};
 
 /// Magic bytes for snapshot file header.
 pub const SNAPSHOT_MAGIC: &[u8; 8] = b"AEGISSNP";
@@ -323,6 +327,7 @@ pub struct ErosionEventRecord {
 /// Engine internal state protected by a single RwLock (LLR-ENG-001).
 pub struct EngineState {
     pub dictionaries: Vec<Dictionary>,
+    pub sensitive_dict: Dictionary,
     pub trie: Trie,
     pub stage1: Option<Stage1Index>,
     pub watermark: String,
@@ -366,6 +371,8 @@ pub struct SnapshotBody {
     pub provenance_sources: hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>,
     #[serde(default)]
     pub burst_history: hashbrown::HashMap<String, Vec<(f64, usize)>>,
+    #[serde(default)]
+    pub sensitive_dict: Dictionary,
 }
 
 /// Spool header JSON structure per Section 12.2.
@@ -388,6 +395,8 @@ pub struct EngineCore {
     pub audit_key: Option<[u8; 32]>,
     pub spool_key: Option<[u8; 32]>,
     pub spool_key_id: Option<String>,
+    pub vault_key: RwLock<Option<[u8; 32]>>,
+    pub vault_key_id: RwLock<String>,
     pub state: RwLock<EngineState>,
     pub metrics: Arc<EngineMetrics>,
     pub builder: RwLock<Option<Stage2Builder>>,
@@ -422,6 +431,7 @@ impl EngineCore {
 
         let state = EngineState {
             dictionaries,
+            sensitive_dict: Dictionary::new(),
             trie,
             stage1: None,
             watermark: String::new(),
@@ -440,10 +450,20 @@ impl EngineCore {
             audit_key,
             spool_key,
             spool_key_id,
+            vault_key: RwLock::new(None),
+            vault_key_id: RwLock::new("default".to_string()),
             state: RwLock::new(state),
             metrics: Arc::new(EngineMetrics::default()),
             builder: RwLock::new(None),
         })
+    }
+
+    /// Configures the optional encrypted raw-QI vault key (`AEGIS_VAULT_KEY`) and key ID.
+    pub fn set_vault_key(&self, key: Option<[u8; 32]>, key_id: Option<String>) {
+        *self.vault_key.write() = key;
+        if let Some(kid) = key_id {
+            *self.vault_key_id.write() = kid;
+        }
     }
 
     // -----------------------------------------------------------------
@@ -474,11 +494,12 @@ impl EngineCore {
             .write()
             .take()
             .ok_or_else(|| CoreError::InvalidValue("build_begin was not called".to_string()))?;
-        let (trie, dictionaries, report) = builder.finish()?;
+        let (trie, dictionaries, sensitive_dict, report) = builder.finish_with_sensitive()?;
 
         let mut st = self.state.write();
         st.trie = trie;
         st.dictionaries = dictionaries;
+        st.sensitive_dict = sensitive_dict;
         st.watermark = report.watermark.clone();
         st.sequence = 0;
 
@@ -670,6 +691,7 @@ impl EngineCore {
                 erosion_events: st.erosion_events.clone(),
                 provenance_sources: st.provenance_sources.clone(),
                 burst_history: st.burst_history.clone(),
+                sensitive_dict: st.sensitive_dict.clone(),
             };
             let body_bytes = bincode::serialize(&body)
                 .map_err(|e| CoreError::InvalidValue(format!("Failed to serialize body: {e}")))?;
@@ -860,6 +882,7 @@ impl EngineCore {
         st.erosion_events = body.erosion_events;
         st.provenance_sources = body.provenance_sources;
         st.burst_history = body.burst_history;
+        st.sensitive_dict = body.sensitive_dict;
 
         Ok(header)
     }
@@ -1181,6 +1204,120 @@ impl EngineCore {
         results
     }
 
+    /// Exports active Stage 2 classes with decoded QI values, counts, and Shannon effective-l
+    /// for zero-I/O in-memory policy coarsening projection (`steward-runner`).
+    pub fn export_trie_snapshot_classes(&self) -> Vec<(String, Vec<Value>, u32, f64)> {
+        let st = self.state.read();
+        let classes = st.trie.iter_classes();
+        let mut results = Vec::with_capacity(classes.len());
+        for (ck, count) in classes {
+            let class_id = self.compute_class_id_for_key(&st, &ck);
+            let mut vals = Vec::with_capacity(ck.len());
+            for (dim, &code) in ck.iter().enumerate() {
+                vals.push(
+                    st.dictionaries[dim]
+                        .get_value(code)
+                        .cloned()
+                        .unwrap_or(Value::Null),
+                );
+            }
+            let eff_l = st.trie.effective_l_with_candidates(&ck, &[]);
+            results.push((class_id, vals, count, eff_l));
+        }
+        results
+    }
+
+    /// Decrypts `_aegis_raw_vault` envelopes on a quarantined RecordBatch and replaces the
+    /// QI columns with the restored raw normalized values for boundary-shift re-evaluation.
+    pub fn decrypt_quarantine_vault(
+        &self,
+        batch: &RecordBatch,
+        keyring: &BTreeMap<String, [u8; 32]>,
+        revoked_windows: &HashSet<u64>,
+    ) -> Result<RecordBatch, CoreError> {
+        let num_rows = batch.num_rows();
+        if num_rows == 0 {
+            return Ok(batch.clone());
+        }
+        let vault_idx = batch.schema().index_of("_aegis_raw_vault").map_err(|_| {
+            CoreError::schema_mismatch("_aegis_raw_vault", "missing raw vault column")
+        })?;
+        let rid_idx = batch
+            .schema()
+            .index_of("_aegis_row_id")
+            .map_err(|_| CoreError::schema_mismatch("_aegis_row_id", "missing row id column"))?;
+        let vault_col = batch.column(vault_idx).as_string::<i32>();
+        let rid_col = batch.column(rid_idx).as_string::<i32>();
+
+        let num_qis = self.policy.quasi_identifiers.len();
+        let mut decrypted_per_qi: Vec<Vec<Value>> = vec![Vec::with_capacity(num_rows); num_qis];
+        let mut row_decrypted: Vec<bool> = vec![false; num_rows];
+
+        for (r, is_dec) in row_decrypted.iter_mut().enumerate().take(num_rows) {
+            if vault_col.is_null(r) {
+                for qi_vec in &mut decrypted_per_qi {
+                    qi_vec.push(Value::Null);
+                }
+                continue;
+            }
+            let enc = vault_col.value(r);
+            let rid = rid_col.value(r);
+            let vals = decrypt_vault_entry(
+                enc,
+                keyring,
+                revoked_windows,
+                &self.policy.table.name,
+                rid,
+                &self.schema_signature,
+            )?;
+            if vals.len() != num_qis {
+                return Err(CoreError::SpoolCrypto(format!(
+                    "Vault tuple arity {} does not match policy QI count {num_qis}",
+                    vals.len()
+                )));
+            }
+            *is_dec = true;
+            for (qi_idx, v) in vals.into_iter().enumerate() {
+                decrypted_per_qi[qi_idx].push(v);
+            }
+        }
+
+        // Rebuild RecordBatch replacing QI columns for rows that had vault payloads
+        let qi_col_to_idx: HashMap<&str, usize> = self
+            .policy
+            .quasi_identifiers
+            .iter()
+            .enumerate()
+            .map(|(i, q)| (q.column.as_str(), i))
+            .collect();
+
+        let mut fields = Vec::with_capacity(batch.num_columns());
+        let mut columns: Vec<ArrayRef> = Vec::with_capacity(batch.num_columns());
+        for (idx, field) in batch.schema().fields().iter().enumerate() {
+            if let Some(&qi_idx) = qi_col_to_idx.get(field.name().as_str()) {
+                let qi = &self.policy.quasi_identifiers[qi_idx];
+                let existing = ingest_array_column(batch.column(idx), qi.qi_type, &qi.column)?;
+                let mut merged_vals = Vec::with_capacity(num_rows);
+                for (r, &is_dec) in row_decrypted.iter().enumerate() {
+                    if is_dec {
+                        merged_vals.push(decrypted_per_qi[qi_idx][r].clone());
+                    } else {
+                        merged_vals.push(existing[r].clone().unwrap_or(Value::Null));
+                    }
+                }
+                columns.push(values_to_arrow_array(&merged_vals, field.data_type())?);
+                fields.push(field.clone());
+            } else {
+                fields.push(field.clone());
+                columns.push(Arc::clone(batch.column(idx)));
+            }
+        }
+
+        let schema = Arc::new(Schema::new(fields));
+        RecordBatch::try_new(schema, columns)
+            .map_err(|e| CoreError::Internal(format!("Failed to build decrypted batch: {e}")))
+    }
+
     pub fn stage1_status(&self) -> HashMap<String, serde_json::Value> {
         let st = self.state.read();
         let mut m = HashMap::new();
@@ -1264,6 +1401,20 @@ impl EngineCore {
     ) -> Result<EvaluationPlan, CoreError> {
         let (plan, elapsed) = {
             let st = self.state.read();
+            let vkey_guard = self.vault_key.read();
+            let vkid_guard = self.vault_key_id.read();
+            let vault_ctx = if self.policy.quarantine.encrypted_raw_vault {
+                vkey_guard.as_ref().map(|k| VaultContext {
+                    master_key: k,
+                    key_id: vkid_guard.as_str(),
+                    window_hours: self.policy.quarantine.vault_window_hours,
+                    table_name: &self.policy.table.name,
+                    schema_sig_hex: &self.schema_signature,
+                })
+            } else {
+                None
+            };
+
             let start = std::time::Instant::now();
             let evaluator = GateEvaluator::new(
                 &self.policy,
@@ -1277,7 +1428,9 @@ impl EngineCore {
                 self.audit_key.as_ref().map(|k| k.as_slice()),
             )
             .with_provenance_sources(Some(&st.provenance_sources))
-            .with_burst_history(Some(&st.burst_history));
+            .with_burst_history(Some(&st.burst_history))
+            .with_vault_ctx(vault_ctx)
+            .with_sensitive_dict(Some(&st.sensitive_dict));
 
             let res = evaluator.evaluate(batch, batch_id, opts);
             (res, start.elapsed().as_secs_f64())
@@ -1351,6 +1504,13 @@ impl EngineCore {
                     .insert_entity_encounters(&perm_class_key, &encounters)?;
             } else if delta.row_count > 0 {
                 st.trie.insert_or_add(&perm_class_key, delta.row_count)?;
+            }
+
+            // 2b. Record sensitive-attribute frequencies for l-diversity sketches
+            for (sval, scnt) in &delta.sensitive_counts {
+                let scode = st.sensitive_dict.get_or_insert(sval);
+                st.trie
+                    .record_sensitive_count(&perm_class_key, scode, *scnt);
             }
 
             // 3. Check if touched class has quarantined rows

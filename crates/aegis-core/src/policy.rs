@@ -237,6 +237,8 @@ pub struct EnforcementConfig {
     pub approved_at: Option<String>,
     #[serde(default = "default_true")]
     pub strict_enforcement: bool,
+    #[serde(default)]
+    pub require_persistent_audit_key: bool,
 }
 
 impl Default for EnforcementConfig {
@@ -245,8 +247,22 @@ impl Default for EnforcementConfig {
             approved_by: None,
             approved_at: None,
             strict_enforcement: true,
+            require_persistent_audit_key: false,
         }
     }
+}
+
+/// Optional Shannon entropy l-diversity configuration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LDiversityConfig {
+    pub min_l: f64,
+    #[serde(default = "default_l_mode")]
+    pub mode: String,
+}
+
+fn default_l_mode() -> String {
+    "WARN".to_string()
 }
 
 fn default_true() -> bool {
@@ -393,6 +409,14 @@ pub struct QuarantineConfig {
     pub mode: String,
     pub namespace: String,
     pub retention_days: u32,
+    #[serde(default)]
+    pub encrypted_raw_vault: bool,
+    #[serde(default = "default_vault_window_hours")]
+    pub vault_window_hours: u32,
+}
+
+fn default_vault_window_hours() -> u32 {
+    24
 }
 
 impl Default for QuarantineConfig {
@@ -401,6 +425,8 @@ impl Default for QuarantineConfig {
             mode: "AUGMENTED".to_string(),
             namespace: "aegis_quarantine".to_string(),
             retention_days: 90,
+            encrypted_raw_vault: false,
+            vault_window_hours: 24,
         }
     }
 }
@@ -444,6 +470,10 @@ pub struct Policy {
     #[serde(default)]
     pub enforcement: EnforcementConfig,
     pub k: u32,
+    #[serde(default)]
+    pub l_diversity: Option<LDiversityConfig>,
+    #[serde(default)]
+    pub epoch: Option<u64>,
     pub subject_model: SubjectModel,
     #[serde(default)]
     pub entity_key: Option<String>,
@@ -576,6 +606,28 @@ pub fn validate_policy_semantics(policy: &Policy) -> Result<(), CoreError> {
     // 1. k >= 2
     if policy.k < 2 {
         errors.push("k: must be at least 2".to_string());
+    }
+
+    // 1b. l_diversity validation
+    if let Some(ld) = &policy.l_diversity {
+        if ld.min_l < 1.0 {
+            errors.push("l_diversity.min_l: must be >= 1.0".to_string());
+        }
+        let m = ld.mode.to_ascii_uppercase();
+        if m != "WARN" && m != "ENFORCE" {
+            errors.push("l_diversity.mode: must be 'WARN' or 'ENFORCE'".to_string());
+        }
+        if policy.sensitive_columns.is_empty() {
+            errors.push(
+                "l_diversity: requires at least one column declared in sensitive_columns"
+                    .to_string(),
+            );
+        }
+    }
+
+    // 1c. vault_window_hours >= 1
+    if policy.quarantine.vault_window_hours == 0 {
+        errors.push("quarantine.vault_window_hours: must be >= 1".to_string());
     }
 
     // 2. Column classification disjointness and completeness

@@ -20,6 +20,7 @@ pub mod policy;
 pub mod stage1;
 pub mod trie;
 pub mod value;
+pub mod vault;
 
 #[cfg(feature = "bench-baseline")]
 pub use hashed_baseline::{HashedBaseline, PackedKey};
@@ -49,14 +50,19 @@ pub use gate::{
     EvaluationCounts, EvaluationPlan, ExecutionPath, GateEvaluator, NovelValue, QuarantineDelta,
     RowReason, RowVerdict, StageStats,
 };
-pub use generalize::generalize_value;
+pub use generalize::{
+    check_policy_transition, generalize_value, transform_batch_qis, PolicyTransitionReport,
+    QiTransitionReport, TransitionKind,
+};
 pub use identifiers::{
     check_token_format, is_card, is_email, is_phone, is_ssn, ColumnScrubVerifier,
     IdentifierVerifier, RawPatternCheck,
 };
 pub use ingest::{ingest_array_column, ingest_record_batch, IngestedBatch};
 pub use normalize::{normalize_string, normalize_value};
-pub use output::{build_output_batches, values_to_arrow_array, OutputBatches};
+pub use output::{
+    build_output_batches, build_output_batches_with_vault, values_to_arrow_array, OutputBatches,
+};
 pub use policy::{
     compute_policy_hash, compute_schema_signature, parse_and_validate_policy,
     validate_policy_semantics, Policy, QiType, SubjectModel,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any, Iterator, Mapping, Optional, Sequence
 
@@ -12,6 +13,7 @@ import duckdb
 import pyarrow as pa
 
 from aegis.adapters.base import (
+    AUDIT_COLUMNS,
     Capabilities,
     ChangeSet,
     CommitResult,
@@ -20,19 +22,7 @@ from aegis.adapters.base import (
     Stage1Bounds,
     StorageAdapter,
 )
-from aegis.exceptions import CommitConflictError
-
-AUDIT_COLUMNS = [
-    "_aegis_row_id",
-    "_aegis_batch_id",
-    "_aegis_policy_hash",
-    "_aegis_reason",
-    "_aegis_quarantined_at",
-    "_aegis_class_id",
-    "_aegis_state",
-    "_aegis_released_at",
-    "_aegis_release_batch_id",
-]
+from aegis.exceptions import CommitConflictError, StalePolicyEpochError
 
 _MIN_MAX_REGEX = re.compile(r"\[Min:\s*(.*?),\s*Max:\s*(.*?)(\]|,)")
 
@@ -66,6 +56,7 @@ class DuckDBAdapter(StorageAdapter):
         self.engine = engine
 
         self._con: Optional[duckdb.DuckDBPyConnection] = None
+        self._lock = threading.RLock()
         self._is_connected = False
         self._commit_counter = 0
 
@@ -95,12 +86,14 @@ class DuckDBAdapter(StorageAdapter):
     def _table_exists(
         self, con: duckdb.DuckDBPyConnection, schema_name: str, table_name: str
     ) -> bool:
-        row = con.execute(
-            "SELECT count(*) FROM information_schema.tables "
-            "WHERE table_schema = ? AND table_name = ?",
-            [schema_name, table_name],
-        ).fetchone()
-        return bool(row and row[0] > 0)
+        with self._lock:
+            cur = con.cursor()
+            row = cur.execute(
+                "SELECT count(*) FROM information_schema.tables "
+                "WHERE table_schema = ? AND table_name = ?",
+                [schema_name, table_name],
+            ).fetchone()
+            return bool(row and row[0] > 0)
 
     def prepare(self) -> None:
         """Initialize metadata tables, quarantine table, and columns (LLR-DDB-002)."""
@@ -114,7 +107,15 @@ class DuckDBAdapter(StorageAdapter):
         # 2. Create meta.versions
         con.execute(
             f"CREATE TABLE IF NOT EXISTS {self.meta_schema}.versions ("
-            f"table_name VARCHAR PRIMARY KEY, version BIGINT NOT NULL)"
+            f"table_name VARCHAR PRIMARY KEY, version BIGINT NOT NULL, "
+            f"policy_hash VARCHAR, policy_epoch BIGINT DEFAULT 1)"
+        )
+        con.execute(
+            f"ALTER TABLE {self.meta_schema}.versions ADD COLUMN IF NOT EXISTS policy_hash VARCHAR"
+        )
+        con.execute(
+            f"ALTER TABLE {self.meta_schema}.versions "
+            f"ADD COLUMN IF NOT EXISTS policy_epoch BIGINT DEFAULT 1"
         )
 
         # 3. Create meta.batches
@@ -139,10 +140,14 @@ class DuckDBAdapter(StorageAdapter):
             tbl_exists = True
 
         if tbl_exists:
-            # Add _aegis_batch_id if absent
+            # Add _aegis_batch_id and _aegis_policy_epoch if absent
             con.execute(
                 f"ALTER TABLE {self.schema}.{self.table} "
                 f"ADD COLUMN IF NOT EXISTS _aegis_batch_id VARCHAR"
+            )
+            con.execute(
+                f"ALTER TABLE {self.schema}.{self.table} "
+                f"ADD COLUMN IF NOT EXISTS _aegis_policy_epoch BIGINT DEFAULT 1"
             )
 
         # 5. Create quarantine table
@@ -151,6 +156,11 @@ class DuckDBAdapter(StorageAdapter):
 
         if not q_exists:
             self._create_quarantine_table(con, q_table_name)
+        else:
+            con.execute(
+                f"ALTER TABLE {self.quarantine_schema}.{q_table_name} "
+                f"ADD COLUMN IF NOT EXISTS _aegis_raw_vault VARCHAR"
+            )
 
         # 6. Initialize version row
         ver_row = con.execute(
@@ -160,7 +170,9 @@ class DuckDBAdapter(StorageAdapter):
         ver_exists = bool(ver_row and ver_row[0] > 0)
         if not ver_exists:
             con.execute(
-                f"INSERT INTO {self.meta_schema}.versions (table_name, version) VALUES (?, 0)",
+                f"INSERT INTO {self.meta_schema}.versions "
+                f"(table_name, version, policy_hash, policy_epoch) "
+                f"VALUES (?, 0, NULL, 1)",
                 [self.table],
             )
 
@@ -175,6 +187,7 @@ class DuckDBAdapter(StorageAdapter):
             pa.field("_aegis_state", pa.string(), False),
             pa.field("_aegis_released_at", pa.timestamp("us", tz="UTC"), True),
             pa.field("_aegis_release_batch_id", pa.string(), True),
+            pa.field("_aegis_raw_vault", pa.string(), True),
         ]
 
         if self.quarantine_mode == "JSON_BLOB":
@@ -303,9 +316,16 @@ class DuckDBAdapter(StorageAdapter):
             return 0
         now_dt = datetime.now(timezone.utc)
         placeholders = ", ".join(["?"] * len(released_row_ids))
+        has_vault_row = con.execute(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_schema = ? AND table_name = ? AND column_name = '_aegis_raw_vault'",
+            [self.quarantine_schema, q_table],
+        ).fetchone()
+        vault_sql = ", _aegis_raw_vault = NULL" if (has_vault_row and has_vault_row[0] > 0) else ""
         res = con.execute(
             f"UPDATE {self.quarantine_schema}.{q_table} "
-            f"SET _aegis_state = 'RELEASED', _aegis_released_at = ?, _aegis_release_batch_id = ? "
+            f"SET _aegis_state = 'RELEASED', _aegis_released_at = ?, "
+            f"_aegis_release_batch_id = ?{vault_sql} "
             f"WHERE _aegis_row_id IN ({placeholders}) AND _aegis_state != 'RELEASED'",
             [now_dt, batch_id, *released_row_ids],
         )
@@ -344,12 +364,19 @@ class DuckDBAdapter(StorageAdapter):
                 already_committed=True,
             )
 
-        # 2. Check watermark conflict
+        # 2. Check watermark conflict and active policy CAS
         cur_wm = self.current_watermark()
         if expected_watermark != cur_wm:
             raise CommitConflictError(
                 f"Watermark mismatch on {self.table}: "
                 f"expected '{expected_watermark}', current '{cur_wm}'"
+            )
+        active_hash, active_epoch = self.active_policy_metadata()
+        req_hash = metadata.get("policy_hash")
+        if active_hash is not None and req_hash is not None and req_hash != active_hash:
+            raise StalePolicyEpochError(
+                f"Policy hash mismatch on {self.table}: "
+                f"replica '{req_hash}' != active '{active_hash}'"
             )
 
         admitted_rows = admitted.num_rows if admitted is not None else 0
@@ -373,6 +400,18 @@ class DuckDBAdapter(StorageAdapter):
                     adm_batch = adm_batch.append_column(
                         pa.field("_aegis_batch_id", pa.string(), nullable=False), bid_arr
                     )
+                if "_aegis_policy_epoch" not in adm_batch.schema.names:
+                    has_ep_col = con.execute(
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_schema = ? AND table_name = ? "
+                        "AND column_name = '_aegis_policy_epoch'",
+                        [self.schema, self.table],
+                    ).fetchone()
+                    if has_ep_col and has_ep_col[0] > 0:
+                        ep_arr = pa.array([active_epoch] * adm_batch.num_rows, type=pa.int64())
+                        adm_batch = adm_batch.append_column(
+                            pa.field("_aegis_policy_epoch", pa.int64(), nullable=True), ep_arr
+                        )
 
                 con.register("_aegis_adm_view", adm_batch)
                 con.execute(
@@ -459,64 +498,73 @@ class DuckDBAdapter(StorageAdapter):
         )
 
     def read_quarantined(self, flt: QuarantineFilter) -> pa.Table:
-        con = self._get_con()
-        q_table = f"{self.table}_quarantine"
+        with self._lock:
+            con = self._get_con()
+            q_table = f"{self.table}_quarantine"
 
-        q_exists = self._table_exists(con, self.quarantine_schema, q_table)
-        if not q_exists:
-            empty_schema = self.describe_schema()
-            return pa.Table.from_batches([], schema=empty_schema)
+            q_exists = self._table_exists(con, self.quarantine_schema, q_table)
+            if not q_exists:
+                empty_schema = self.describe_schema()
+                return pa.Table.from_batches([], schema=empty_schema)
 
-        clauses: list[str] = []
-        params: list[Any] = []
+            clauses: list[str] = []
+            params: list[Any] = []
 
-        if flt.policy_hash is not None:
-            clauses.append("_aegis_policy_hash = ?")
-            params.append(flt.policy_hash)
+            if flt.policy_hash is not None:
+                clauses.append("_aegis_policy_hash = ?")
+                params.append(flt.policy_hash)
 
-        if flt.state is not None:
-            clauses.append("_aegis_state = ?")
-            params.append(flt.state)
+            if flt.state is not None:
+                clauses.append("_aegis_state = ?")
+                params.append(flt.state)
 
-        if flt.reason is not None:
-            clauses.append("_aegis_reason = ?")
-            params.append(flt.reason)
+            if flt.reason is not None:
+                clauses.append("_aegis_reason = ?")
+                params.append(flt.reason)
 
-        if flt.class_ids is not None and len(flt.class_ids) > 0:
-            placeholders = ", ".join(["?"] * len(flt.class_ids))
-            clauses.append(f"_aegis_class_id IN ({placeholders})")
-            params.extend(flt.class_ids)
+            if flt.class_ids is not None and len(flt.class_ids) > 0:
+                placeholders = ", ".join(["?"] * len(flt.class_ids))
+                clauses.append(f"_aegis_class_id IN ({placeholders})")
+                params.extend(flt.class_ids)
 
-        where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        limit_sql = f" LIMIT {flt.limit}" if flt.limit is not None else ""
-        query = f"SELECT * FROM {self.quarantine_schema}.{q_table}{where_sql}{limit_sql}"
+            where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+            limit_sql = f" LIMIT {flt.limit}" if flt.limit is not None else ""
+            query = f"SELECT * FROM {self.quarantine_schema}.{q_table}{where_sql}{limit_sql}"
 
-        reader = con.execute(query, params).arrow()
-        return reader.read_all()
+            cur = con.cursor()
+            reader = cur.execute(query, params).arrow()
+            return reader.read_all()
 
     def stream_changes(self, since: str, columns: Sequence[str]) -> Iterator[ChangeSet]:
-        con = self._get_con()
-        since_ver = int(since) if since.isdigit() else -1
+        with self._lock:
+            con = self._get_con()
+            since_ver = int(since) if since.isdigit() else -1
+            cur = con.cursor()
+            rows = cur.execute(
+                f"SELECT version, batch_id FROM {self.meta_schema}.batches "
+                f"WHERE table_name = ? AND version > ? ORDER BY version",
+                [self.table, since_ver],
+            ).fetchall()
 
-        rows = con.execute(
-            f"SELECT version, batch_id FROM {self.meta_schema}.batches "
-            f"WHERE table_name = ? AND version > ? ORDER BY version",
-            [self.table, since_ver],
-        ).fetchall()
-
-        for ver, batch_id in rows:
-            col_str = ", ".join(columns) if columns else "*"
-            query = f"SELECT {col_str} FROM {self.schema}.{self.table} WHERE _aegis_batch_id = ?"
-            reader = con.execute(query, [batch_id]).arrow()
-            tbl = reader.read_all().combine_chunks()
-            batches = tbl.to_batches()
-            ins_batch = batches[0] if batches else None
-            yield ChangeSet(
-                watermark=str(ver),
-                inserted=ins_batch,
-                deleted=None,
-                foreign=False,
-            )
+            results: list[ChangeSet] = []
+            for ver, batch_id in rows:
+                col_str = ", ".join(columns) if columns else "*"
+                query = (
+                    f"SELECT {col_str} FROM {self.schema}.{self.table} WHERE _aegis_batch_id = ?"
+                )
+                reader = cur.execute(query, [batch_id]).arrow()
+                tbl = reader.read_all().combine_chunks()
+                batches = tbl.to_batches()
+                ins_batch = batches[0] if batches else None
+                results.append(
+                    ChangeSet(
+                        watermark=str(ver),
+                        inserted=ins_batch,
+                        deleted=None,
+                        foreign=False,
+                    )
+                )
+        yield from results
 
     def stage1_bounds(self, columns: Sequence[str]) -> Stage1Bounds:
         con = self._get_con()
@@ -725,3 +773,123 @@ class DuckDBAdapter(StorageAdapter):
             [str(r) for r in row_ids],
         )
         return len(row_ids)
+
+    def active_policy_metadata(self) -> tuple[Optional[str], int]:
+        con = self._get_con()
+        try:
+            row = con.execute(
+                f"SELECT policy_hash, policy_epoch FROM {self.meta_schema}.versions "
+                f"WHERE table_name = ?",
+                [self.table],
+            ).fetchone()
+            if row:
+                ph = str(row[0]) if row[0] is not None else None
+                ep = int(row[1]) if row[1] is not None else 1
+                return ph, ep
+        except Exception:
+            pass
+        return None, 1
+
+    def set_active_policy_metadata(self, policy_hash: str, epoch: int) -> None:
+        con = self._get_con()
+        con.execute(
+            f"UPDATE {self.meta_schema}.versions SET policy_hash = ?, policy_epoch = ? "
+            f"WHERE table_name = ?",
+            [policy_hash, int(epoch), self.table],
+        )
+
+    def replace_protected_table(
+        self,
+        new_table: pa.Table,
+        policy_hash: str,
+        epoch: int,
+        batch_id: str,
+    ) -> str:
+        con = self._get_con()
+        cur_wm = self.current_watermark()
+        new_version = int(cur_wm) + 1
+        tbl_to_write = new_table
+        if "_aegis_policy_epoch" not in tbl_to_write.column_names:
+            ep_arr = pa.array([int(epoch)] * tbl_to_write.num_rows, type=pa.int64())
+            tbl_to_write = tbl_to_write.append_column(
+                pa.field("_aegis_policy_epoch", pa.int64(), nullable=True), ep_arr
+            )
+        con.execute("BEGIN TRANSACTION")
+        try:
+            con.register("_aegis_migrate_tbl", tbl_to_write)
+            con.execute(
+                f"CREATE OR REPLACE TABLE {self.schema}.{self.table} AS "
+                f"SELECT * FROM _aegis_migrate_tbl"
+            )
+            con.unregister("_aegis_migrate_tbl")
+            con.execute(
+                f"UPDATE {self.meta_schema}.versions "
+                f"SET version = ?, policy_hash = ?, policy_epoch = ? WHERE table_name = ?",
+                [new_version, policy_hash, int(epoch), self.table],
+            )
+            con.execute(
+                f"INSERT INTO {self.meta_schema}.batches VALUES "
+                f"(?, ?, ?, ?, 0, 0, CURRENT_TIMESTAMP, ?)",
+                [
+                    self.table,
+                    batch_id,
+                    new_version,
+                    tbl_to_write.num_rows,
+                    json.dumps(
+                        {"policy_hash": policy_hash, "epoch": str(epoch), "migration": "true"}
+                    ),
+                ],
+            )
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        return str(new_version)
+
+    def update_quarantine_rows(
+        self,
+        updated_batch: pa.RecordBatch,
+        new_policy_hash: str,
+        batch_id: str,
+    ) -> int:
+        if updated_batch.num_rows == 0:
+            return 0
+        con = self._get_con()
+        q_table = f"{self.table}_quarantine"
+        if not self._table_exists(con, self.quarantine_schema, q_table):
+            return 0
+        rids = [str(r) for r in updated_batch["_aegis_row_id"].to_pylist()]
+        placeholders = ", ".join(["?"] * len(rids))
+        con.execute("BEGIN TRANSACTION")
+        try:
+            con.execute(
+                f"DELETE FROM {self.quarantine_schema}.{q_table} "
+                f"WHERE _aegis_row_id IN ({placeholders})",
+                rids,
+            )
+            con.register("_aegis_q_upd", updated_batch)
+            if self.quarantine_mode == "JSON_BLOB":
+                non_audit_cols = [c for c in updated_batch.schema.names if c not in AUDIT_COLUMNS]
+                audit_cols_present = [c for c in AUDIT_COLUMNS if c in updated_batch.schema.names]
+                audit_cols_sql = ", ".join(audit_cols_present)
+                if non_audit_cols:
+                    pack_args = ", ".join(f'"{c}" := "{c}"' for c in non_audit_cols)
+                    json_expr = f"to_json(struct_pack({pack_args})) AS payload_json"
+                else:
+                    json_expr = "to_json('{}') AS payload_json"
+                select_cols = f"{audit_cols_sql}, {json_expr}" if audit_cols_sql else json_expr
+                con.execute(
+                    f"INSERT INTO {self.quarantine_schema}.{q_table} BY NAME "
+                    f"SELECT {select_cols} FROM _aegis_q_upd"
+                )
+            else:
+                con.execute(
+                    f"INSERT INTO {self.quarantine_schema}.{q_table} BY NAME "
+                    f"SELECT * FROM _aegis_q_upd"
+                )
+            con.unregister("_aegis_q_upd")
+            con.execute("COMMIT")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+        return int(updated_batch.num_rows)

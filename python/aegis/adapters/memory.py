@@ -11,6 +11,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from aegis.adapters.base import (
+    AUDIT_COLUMNS,
     Capabilities,
     ChangeSet,
     CommitResult,
@@ -19,19 +20,7 @@ from aegis.adapters.base import (
     Stage1Bounds,
     StorageAdapter,
 )
-from aegis.exceptions import CapabilityNotSupportedError, CommitConflictError
-
-AUDIT_COLUMNS = {
-    "_aegis_row_id",
-    "_aegis_batch_id",
-    "_aegis_policy_hash",
-    "_aegis_reason",
-    "_aegis_quarantined_at",
-    "_aegis_class_id",
-    "_aegis_state",
-    "_aegis_released_at",
-    "_aegis_release_batch_id",
-}
+from aegis.exceptions import CapabilityNotSupportedError, CommitConflictError, StalePolicyEpochError
 
 
 class MemoryAdapter(StorageAdapter):
@@ -64,6 +53,8 @@ class MemoryAdapter(StorageAdapter):
         self._changes: list[ChangeSet] = []
         self._bounds_history: list[tuple[str, pa.RecordBatch]] = []
         self._commit_metadata: dict[str, Mapping[str, str]] = {}
+        self._active_policy_hash: Optional[str] = None
+        self._active_policy_epoch: int = 1
 
     @property
     def current_table(self) -> Optional[pa.Table]:
@@ -168,6 +159,11 @@ class MemoryAdapter(StorageAdapter):
         new_states = []
         new_rel_batches = []
         new_rel_times = []
+        has_vault = "_aegis_raw_vault" in self._quarantine_table.column_names
+        existing_vaults = (
+            self._quarantine_table["_aegis_raw_vault"].to_pylist() if has_vault else []
+        )
+        new_vaults: list[Optional[str]] = []
 
         existing_rel_times = self._quarantine_table["_aegis_released_at"].to_pylist()
 
@@ -176,11 +172,15 @@ class MemoryAdapter(StorageAdapter):
                 new_states.append("RELEASED")
                 new_rel_batches.append(batch_id)
                 new_rel_times.append(now_dt)
+                if has_vault:
+                    new_vaults.append(None)  # Cryptographically shred vault on release
                 updated_count += 1
             else:
                 new_states.append(state_arr[idx])
                 new_rel_batches.append(rel_batch_arr[idx])
                 new_rel_times.append(existing_rel_times[idx])
+                if has_vault:
+                    new_vaults.append(existing_vaults[idx])
 
         # Replace columns in quarantine table
         new_cols = []
@@ -191,6 +191,8 @@ class MemoryAdapter(StorageAdapter):
                 new_cols.append(pa.array(new_rel_batches, type=pa.string()))
             elif name == "_aegis_released_at":
                 new_cols.append(pa.array(new_rel_times, type=pa.timestamp("us", tz="UTC")))
+            elif name == "_aegis_raw_vault":
+                new_cols.append(pa.array(new_vaults, type=pa.string()))
             else:
                 new_cols.append(self._quarantine_table[name])
 
@@ -225,11 +227,20 @@ class MemoryAdapter(StorageAdapter):
                 already_committed=True,
             )
 
-        # 2. Conflict check per LLR-ADP-002
+        # 2. Conflict & policy epoch CAS check
         current_wm = self.current_watermark()
         if expected_watermark != current_wm:
             raise CommitConflictError(
                 f"Watermark mismatch: expected '{expected_watermark}', current '{current_wm}'"
+            )
+        req_hash = metadata.get("policy_hash")
+        if (
+            self._active_policy_hash is not None
+            and req_hash is not None
+            and req_hash != self._active_policy_hash
+        ):
+            raise StalePolicyEpochError(
+                f"Policy hash mismatch: replica '{req_hash}' != active '{self._active_policy_hash}'"
             )
 
         admitted_rows = admitted.num_rows if admitted is not None else 0
@@ -472,3 +483,56 @@ class MemoryAdapter(StorageAdapter):
         if not keep:
             return self._table.slice(0, 0)
         return self._table.take(keep)
+
+    def active_policy_metadata(self) -> tuple[Optional[str], int]:
+        return self._active_policy_hash, self._active_policy_epoch
+
+    def set_active_policy_metadata(self, policy_hash: str, epoch: int) -> None:
+        self._active_policy_hash = policy_hash
+        self._active_policy_epoch = int(epoch)
+
+    def replace_protected_table(
+        self,
+        new_table: pa.Table,
+        policy_hash: str,
+        epoch: int,
+        batch_id: str,
+    ) -> str:
+        self._table = new_table
+        self._schema = new_table.schema
+        self._active_policy_hash = policy_hash
+        self._active_policy_epoch = int(epoch)
+        self._version += 1
+        wm = self.current_watermark()
+        self._batches[batch_id] = (wm, new_table.num_rows, 0, set())
+        self._commit_metadata[batch_id] = {
+            "policy_hash": policy_hash,
+            "epoch": str(epoch),
+            "migration": "true",
+        }
+        return wm
+
+    def update_quarantine_rows(
+        self,
+        updated_batch: pa.RecordBatch,
+        new_policy_hash: str,
+        batch_id: str,
+    ) -> int:
+        if self._quarantine_table is None or updated_batch.num_rows == 0:
+            return 0
+        upd_by_id: dict[str, int] = {}
+        upd_rids = updated_batch["_aegis_row_id"].to_pylist()
+        for idx, rid in enumerate(upd_rids):
+            upd_by_id[str(rid)] = idx
+
+        q_tbl = self._quarantine_table
+        existing_rids = [str(r) for r in q_tbl["_aegis_row_id"].to_pylist()]
+        keep_indices = [i for i, r in enumerate(existing_rids) if r not in upd_by_id]
+        kept = (
+            q_tbl.take(keep_indices)
+            if keep_indices
+            else pa.Table.from_batches([], schema=q_tbl.schema)
+        )
+        upd_tbl = pa.Table.from_batches([updated_batch])
+        self._quarantine_table = pa.concat_tables([kept, upd_tbl], promote_options="default")
+        return int(updated_batch.num_rows)

@@ -112,6 +112,14 @@ class CommitConflictError(AegisError):
     """Raised by storage adapters when expected watermark does not match current storage version."""
 
 
+class StalePolicyEpochError(CommitConflictError):
+    """Raised when a gate replica attempts to commit under a stale policy hash or epoch."""
+
+
+class ProfilerError(AegisError):
+    """Raised when dataset profiling or quarantine-rate estimation fails (fail-closed)."""
+
+
 class CommitFailedError(AegisError):
     """Raised when storage adapter commit fails and emergency spooling also fails."""
 

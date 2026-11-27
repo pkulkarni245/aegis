@@ -209,6 +209,23 @@ class AegisMetricsCollector:
         g_q_open.add_metric(base_labels, m.get("aegis_quarantine_open_rows", 0.0))
         yield g_q_open
 
+        # 12b. aegis_quarantine_oldest_age_seconds & aegis_policy_epoch (gauges)
+        g_q_age = GaugeMetricFamily(
+            "aegis_quarantine_oldest_age_seconds",
+            "Age in seconds of the oldest currently quarantined record",
+            labels=["table", "policy_version"],
+        )
+        g_q_age.add_metric(base_labels, m.get("aegis_quarantine_oldest_age_seconds", 0.0))
+        yield g_q_age
+
+        g_epoch = GaugeMetricFamily(
+            "aegis_policy_epoch",
+            "Active policy epoch counter for the protected table",
+            labels=["table", "policy_version"],
+        )
+        g_epoch.add_metric(base_labels, m.get("aegis_policy_epoch", 1.0))
+        yield g_epoch
+
         # 13. aegis_reconciler_released_total (counter)
         c_rel = CounterMetricFamily(
             "aegis_reconciler_released_total",

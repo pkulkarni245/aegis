@@ -1,5 +1,6 @@
 //! PyO3 Python bindings for Aegis Core (AEG-GATE-002, AEG-CON-003, Section 11).
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -11,7 +12,12 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString};
 
 use aegis_core::engine::EngineCore;
 use aegis_core::gate::{EvalOptions, EvaluationPlan, ExecutionPath};
+use aegis_core::generalize::{
+    check_policy_transition as core_check_transition,
+    transform_batch_qis as core_transform_batch_qis,
+};
 use aegis_core::policy::parse_and_validate_policy;
+use aegis_core::value::Value;
 use aegis_core::{ingest_array_column, normalize_value, values_to_arrow_array, CoreError};
 
 fn json_value_to_py<'py>(py: Python<'py>, val: &serde_json::Value) -> PyResult<Bound<'py, PyAny>> {
@@ -364,6 +370,7 @@ impl Plan {
                 9 => "DEGRADED_MODE",
                 10 => "INDEX_INCONSISTENCY",
                 11 => "ENGINE_FAULT",
+                12 => "BELOW_L",
                 _ => "UNKNOWN",
             })
             .collect();
@@ -427,13 +434,16 @@ pub struct Engine {
 #[pymethods]
 impl Engine {
     #[new]
-    #[pyo3(signature = (policy_json, *, audit_key = None, spool_key = None, spool_key_id = None))]
+    #[pyo3(signature = (policy_json, *, audit_key = None, spool_key = None, spool_key_id = None, vault_key = None, vault_key_id = None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         py: Python<'_>,
         policy_json: &str,
         audit_key: Option<&[u8]>,
         spool_key: Option<&[u8]>,
         spool_key_id: Option<String>,
+        vault_key: Option<&[u8]>,
+        vault_key_id: Option<String>,
     ) -> PyResult<Self> {
         let audit_32 = match audit_key {
             Some(b) => {
@@ -465,13 +475,56 @@ impl Engine {
             None => None,
         };
 
+        let vault_32 = match vault_key {
+            Some(b) => {
+                if b.len() != 32 {
+                    return Err(core_error_to_pyerr(
+                        py,
+                        CoreError::InvalidValue("vault_key must be exactly 32 bytes".to_string()),
+                    ));
+                }
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(b);
+                Some(arr)
+            }
+            None => None,
+        };
+
         catch_and_map(py, || {
             let policy = parse_and_validate_policy(policy_json)?;
             let core = EngineCore::new(policy, policy_json, audit_32, spool_32, spool_key_id)?;
+            if vault_32.is_some() || vault_key_id.is_some() {
+                core.set_vault_key(vault_32, vault_key_id);
+            }
             Ok(Self {
                 inner: Arc::new(core),
             })
         })
+    }
+
+    #[pyo3(signature = (vault_key = None, vault_key_id = None))]
+    fn set_vault_key(
+        &self,
+        py: Python<'_>,
+        vault_key: Option<&[u8]>,
+        vault_key_id: Option<String>,
+    ) -> PyResult<()> {
+        let vault_32 = match vault_key {
+            Some(b) => {
+                if b.len() != 32 {
+                    return Err(core_error_to_pyerr(
+                        py,
+                        CoreError::InvalidValue("vault_key must be exactly 32 bytes".to_string()),
+                    ));
+                }
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(b);
+                Some(arr)
+            }
+            None => None,
+        };
+        self.inner.set_vault_key(vault_32, vault_key_id);
+        Ok(())
     }
 
     fn build_begin(&self, watermark: &str) {
@@ -683,6 +736,74 @@ impl Engine {
         catch_and_map(py, move || {
             py.detach(move || Ok(inner.export_class_counts()))
         })
+    }
+
+    fn export_trie_snapshot_classes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        let inner = self.inner.clone();
+        let rows = catch_and_map(py, move || {
+            py.detach(move || Ok(inner.export_trie_snapshot_classes()))
+        })?;
+        let out = PyList::empty(py);
+        for (cid, vals, cnt, eff_l) in rows {
+            let d = PyDict::new(py);
+            d.set_item("class_id", cid)?;
+            d.set_item("count", cnt)?;
+            d.set_item(
+                "effective_l",
+                if eff_l.is_finite() { Some(eff_l) } else { None },
+            )?;
+            let py_vals = PyList::empty(py);
+            for v in vals {
+                let pv: Bound<'py, PyAny> = match v {
+                    Value::Null => py.None().into_bound(py),
+                    Value::Bool(b) => PyBool::new(py, b).to_owned().into_any(),
+                    Value::Int(i) => PyInt::new(py, i).into_any(),
+                    Value::Float(f) => PyFloat::new(py, f.as_f64()).into_any(),
+                    Value::Decimal(dec, scale) => {
+                        let div = 10f64.powi(scale as i32);
+                        PyFloat::new(py, (dec as f64) / div).into_any()
+                    }
+                    Value::Date(days) => PyInt::new(py, days as i64).into_any(),
+                    Value::Timestamp(ts) => PyInt::new(py, ts).into_any(),
+                    Value::Str(s) => PyString::new(py, &s).into_any(),
+                };
+                py_vals.append(pv)?;
+            }
+            d.set_item("qi_values", py_vals)?;
+            out.append(d)?;
+        }
+        Ok(out)
+    }
+
+    #[pyo3(signature = (batch, keyring, revoked_windows = None))]
+    fn decrypt_quarantine_vault<'py>(
+        &self,
+        py: Python<'py>,
+        batch: &Bound<'_, PyAny>,
+        keyring: &Bound<'_, PyDict>,
+        revoked_windows: Option<Vec<u64>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let rb = extract_record_batch(batch)?;
+        let mut rust_keyring: BTreeMap<String, [u8; 32]> = BTreeMap::new();
+        for (k_obj, v_obj) in keyring.iter() {
+            let kid: String = k_obj.extract()?;
+            let kbytes: Vec<u8> = v_obj.extract()?;
+            if kbytes.len() != 32 {
+                return Err(core_error_to_pyerr(
+                    py,
+                    CoreError::InvalidValue(format!("Vault key '{kid}' must be 32 bytes")),
+                ));
+            }
+            let mut arr = [0u8; 32];
+            arr.copy_from_slice(&kbytes);
+            rust_keyring.insert(kid, arr);
+        }
+        let revoked_set: HashSet<u64> = revoked_windows.unwrap_or_default().into_iter().collect();
+        let inner = self.inner.clone();
+        let dec_rb = catch_and_map(py, move || {
+            py.detach(move || inner.decrypt_quarantine_vault(&rb, &rust_keyring, &revoked_set))
+        })?;
+        batch_to_pyarrow(py, dec_rb)
     }
 
     #[pyo3(signature = (batch, batch_id, *, batch_id_column = false, path = "auto", release = false))]
@@ -927,6 +1048,36 @@ fn normalize_for_tests<'py>(
     array_to_pyarrow(py, out_arr)
 }
 
+#[pyfunction]
+fn check_policy_transition<'py>(
+    py: Python<'py>,
+    old_policy_json: &str,
+    new_policy_json: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    let report = catch_and_map(py, || {
+        let old_p = parse_and_validate_policy(old_policy_json)?;
+        let new_p = parse_and_validate_policy(new_policy_json)?;
+        Ok(core_check_transition(&old_p, &new_p))
+    })?;
+    let json_val = serde_json::to_value(&report)
+        .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    json_value_to_py_dict(py, &json_val)
+}
+
+#[pyfunction]
+fn transform_batch_qis<'py>(
+    py: Python<'py>,
+    policy_json: &str,
+    batch: &Bound<'_, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let rb = extract_record_batch(batch)?;
+    let out_rb = catch_and_map(py, || {
+        let policy = parse_and_validate_policy(policy_json)?;
+        py.detach(move || core_transform_batch_qis(&rb, &policy))
+    })?;
+    batch_to_pyarrow(py, out_rb)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Engine>()?;
@@ -939,5 +1090,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_class_id, m)?)?;
     m.add_function(wrap_pyfunction!(hash_entity_token, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_for_tests, m)?)?;
+    m.add_function(wrap_pyfunction!(check_policy_transition, m)?)?;
+    m.add_function(wrap_pyfunction!(transform_batch_qis, m)?)?;
     Ok(())
 }

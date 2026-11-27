@@ -14,7 +14,7 @@ Aegis employs a tiered dual-index mechanism:
 - **Quarantine and Asynchronous Reconciler**: Background reconciler thread monitoring quarantined cohorts and releasing them to protected storage once class counts reach $k$.
 - **Emergency Spool**: Authenticated AES-256-GCM encrypted spooling for fail-closed handling during storage outages, back-pressure, or degraded mode operation.
 
-Detailed technical architecture is documented in [docs/architecture.md](docs/architecture.md). The security model and threat analysis are in [docs/threat-model.md](docs/threat-model.md). Operational procedures and caller contracts are in [docs/operations.md](docs/operations.md).
+Detailed technical architecture is documented in [docs/architecture.md](docs/architecture.md). The security model and threat analysis are in [docs/threat-model.md](docs/threat-model.md). Operational procedures and caller contracts are in [docs/operations.md](docs/operations.md). Vault cryptography (`_aegis_raw_vault`) is specified in [docs/cryptography-and-vault.md](docs/cryptography-and-vault.md), policy epochs & dual-mode migrations in [docs/policy-epochs-and-migration.md](docs/policy-epochs-and-migration.md), and the error catalog in [docs/error-codes.md](docs/error-codes.md).
 
 ---
 
@@ -129,6 +129,13 @@ aegis spool drain --policy policy.json --state-dir /var/lib/aegis/state
 
 # Verify index consistency against durable storage
 aegis verify-index --policy policy.json --state-dir /var/lib/aegis/state
+
+# Inspect strictly k-suppressed quarantine & dwell telemetry
+aegis inspect --policy policy.json --state-dir /var/lib/aegis/state --aggregates --authorized --json
+
+# Check policy transition mode and execute dual-mode migration
+aegis policy check-transition --old policy_v1.json --new policy_v2.json --json
+aegis policy migrate --from policy_v1.json --to policy_v2.json --state-dir /var/lib/aegis/state
 ```
 
 ---

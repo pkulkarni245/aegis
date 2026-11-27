@@ -57,6 +57,8 @@ AUDIT_COLUMNS: frozenset[str] = frozenset(
         "_aegis_state",
         "_aegis_released_at",
         "_aegis_release_batch_id",
+        "_aegis_raw_vault",
+        "_aegis_policy_epoch",
     }
 )
 
@@ -159,3 +161,31 @@ class StorageAdapter(ABC):
     def check_enforcement(self) -> EnforcementReport:
         """Check enforcement boundary and permissions."""
         raise CapabilityNotSupportedError("check_enforcement is not supported")
+
+    def active_policy_metadata(self) -> tuple[Optional[str], int]:
+        """Return (active_policy_hash, active_policy_epoch) persisted in storage metadata."""
+        return None, 1
+
+    def set_active_policy_metadata(self, policy_hash: str, epoch: int) -> None:
+        """Persist active policy hash and epoch in storage metadata for CAS coordination."""
+        pass
+
+    def replace_protected_table(
+        self,
+        new_table: pa.Table,
+        policy_hash: str,
+        epoch: int,
+        batch_id: str,
+    ) -> str:
+        """Atomically replace protected table contents during PURE_COARSENING migration."""
+        raise CapabilityNotSupportedError("replace_protected_table is not supported")
+
+    def update_quarantine_rows(
+        self,
+        updated_batch: pa.RecordBatch,
+        new_policy_hash: str,
+        batch_id: str,
+    ) -> int:
+        """Update generalized QI columns & policy_hash on remaining quarantined rows in-place,
+        strictly preserving original _aegis_row_id and _aegis_quarantined_at."""
+        raise CapabilityNotSupportedError("update_quarantine_rows is not supported")

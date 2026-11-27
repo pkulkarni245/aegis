@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use arrow_array::{ArrayRef, RecordBatch};
+use arrow_schema::DataType;
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -18,7 +19,7 @@ use crate::error::CoreError;
 use crate::generalize::generalize_value;
 use crate::ingest::ingest_array_column;
 use crate::normalize::normalize_value;
-use crate::policy::{Policy, QuasiIdentifier, SubjectModel};
+use crate::policy::{Policy, QiType, QuasiIdentifier, SubjectModel};
 use crate::trie::{Trie, Watermark};
 use crate::value::Value;
 
@@ -93,8 +94,10 @@ pub struct Stage2Builder {
     start_time: Instant,
     max_memory_bytes: usize,
     dictionaries: Vec<Dictionary>,
+    sensitive_dict: Dictionary,
     temp_event_map: Option<HashMap<ClassKey, u32>>,
     temp_entity_map: Option<HashMap<(ClassKey, u128), u32>>,
+    temp_sens_map: HashMap<(ClassKey, u32), u32>,
     rows_skipped_by_reason: HashMap<String, u64>,
     total_rows: u64,
 }
@@ -126,8 +129,10 @@ impl Stage2Builder {
             start_time: Instant::now(),
             max_memory_bytes,
             dictionaries,
+            sensitive_dict: Dictionary::new(),
             temp_event_map,
             temp_entity_map,
+            temp_sens_map: HashMap::new(),
             rows_skipped_by_reason: HashMap::new(),
             total_rows: 0,
         }
@@ -168,6 +173,36 @@ impl Stage2Builder {
                 )
             })?;
             Some(Arc::clone(batch.column(entity_col_idx)))
+        } else {
+            None
+        };
+
+        // Optional primary sensitive column values for l-diversity sketches
+        let sens_values: Option<Vec<Value>> = if !self.policy.sensitive_columns.is_empty() {
+            let scol = &self.policy.sensitive_columns[0];
+            if let Ok(idx) = schema.index_of(scol) {
+                let arr = batch.column(idx);
+                let qt = match arr.data_type() {
+                    DataType::Int8
+                    | DataType::Int16
+                    | DataType::Int32
+                    | DataType::Int64
+                    | DataType::UInt8
+                    | DataType::UInt16
+                    | DataType::UInt32
+                    | DataType::UInt64 => QiType::Integer,
+                    DataType::Float32 | DataType::Float64 => QiType::Float,
+                    DataType::Boolean => QiType::Boolean,
+                    DataType::Date32 => QiType::Date,
+                    DataType::Timestamp(_, _) => QiType::Timestamp,
+                    _ => QiType::String,
+                };
+                ingest_array_column(arr, qt, scol)
+                    .ok()
+                    .map(|vs| vs.into_iter().map(|r| r.unwrap_or(Value::Null)).collect())
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -247,6 +282,14 @@ impl Stage2Builder {
                     .entry(class_key.clone())
                     .or_insert(0) += 1;
             }
+
+            if let Some(svs) = &sens_values {
+                let scode = self.sensitive_dict.get_or_insert(&svs[row_idx]);
+                *self
+                    .temp_sens_map
+                    .entry((class_key.clone(), scode))
+                    .or_insert(0) += 1;
+            }
         }
 
         Ok(())
@@ -254,7 +297,15 @@ impl Stage2Builder {
 
     /// Finishes the build pass, creates the Trie in level order, frees temporary map,
     /// and generates the baseline report (LLR-BLD-002..004).
-    pub fn finish(mut self) -> Result<(Trie, Vec<Dictionary>, BaselineReport), CoreError> {
+    pub fn finish(self) -> Result<(Trie, Vec<Dictionary>, BaselineReport), CoreError> {
+        let (trie, dicts, _sdict, report) = self.finish_with_sensitive()?;
+        Ok((trie, dicts, report))
+    }
+
+    /// Finishes the build pass and also returns the sensitive attribute dictionary.
+    pub fn finish_with_sensitive(
+        mut self,
+    ) -> Result<(Trie, Vec<Dictionary>, Dictionary, BaselineReport), CoreError> {
         let level_order = compute_level_order(&self.dictionaries);
         let level_order_columns: Vec<String> = level_order
             .iter()
@@ -313,6 +364,9 @@ impl Stage2Builder {
         };
 
         let mut trie = trie;
+        for ((key, scode), cnt) in self.temp_sens_map {
+            trie.record_sensitive_count(&key, scode, cnt);
+        }
         trie.set_watermark(Watermark::new(0, &self.watermark));
         let classes = trie.classes();
         let build_seconds = self.start_time.elapsed().as_secs_f64();
@@ -328,7 +382,7 @@ impl Stage2Builder {
             total_rows: self.total_rows,
         };
 
-        Ok((trie, self.dictionaries, report))
+        Ok((trie, self.dictionaries, self.sensitive_dict, report))
     }
 }
 

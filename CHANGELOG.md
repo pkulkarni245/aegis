@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-27
+
+### Added
+- **Encrypted Raw-QI Vault (`_aegis_raw_vault`)**: Opt-in AES-256-GCM envelope encryption for quarantined rows (`crates/aegis-core/src/vault.rs`) using HKDF-derived time-window DEKs, 256-byte uniform padding, row-bound AAD, and atomic shred-on-release across `MemoryAdapter`, `DuckDBAdapter`, and `DeltaAdapter`.
+- **Inline $(k, \ell)$-Diversity (`l_diversity`)**: Optional Stage 2 leaf frequency sketches computing Shannon entropy $\exp(H(S)) \ge \ell$ with `WARN` or `ENFORCE` (`BELOW_L`) modes.
+- **Policy Transition Checker & Dual-Mode Migrator (`aegis.migration`)**: `check_policy_transition`, `PURE_COARSENING` atomic table rewrites, `BOUNDARY_SHIFT` `_aegis_policy_epoch` cutovers with automatic `ENTITY` epoch token re-keying, and `aegis policy check-transition` / `aegis policy migrate` CLI commands.
+- **CAS Policy Replica Coordination (`StalePolicyEpochError`)**: Storage metadata fence automatically reloads sibling gate replicas on policy migration.
+- **$k$-Suppressed Operational Aggregates (`aegis inspect --aggregates`)**: Privacy-safe dwell-time histograms, near-$k$ deficit histograms, `aegis_quarantine_oldest_age_seconds`, and `aegis_policy_epoch` Prometheus gauges.
+
+### Fixed
+- Hardened `load_or_create_persistent_audit_key` (`require_persistent_audit_key`) and ledger public-key pinning (`AEGIS_LEDGER_PUBLIC_KEY_PIN`).
+- Hardened `reevaluate_quarantine` to preserve original `_aegis_quarantined_at` timestamps on still-quarantined rows, retry `CommitConflictError`, log signed `REEVALUATE` ledger entries, and notify `Reconciler`.
+- Fail-closed `ProfilerError` propagation, keyed HMAC quarantine Merkle leaves, streamed `DeltaAdapter.open_snapshot()`, Spark driver Stage-2 count lookup, and dynamic `aegis.__version__` commit metadata.
+
 ## [0.2.0] - 2026-10-19
 
 ### Added

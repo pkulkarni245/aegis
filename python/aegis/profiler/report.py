@@ -116,8 +116,10 @@ def estimate_quarantine_rate(
         if res and res[0] is not None:
             return float(res[0])
         return 0.0
-    except Exception:
-        return 0.0
+    except Exception as exc:
+        from aegis.exceptions import ProfilerError
+
+        raise ProfilerError(f"Failed to estimate quarantine rate: {exc}") from exc
 
 
 def compute_coarsening_suggestions(

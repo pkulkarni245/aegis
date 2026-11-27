@@ -17,6 +17,7 @@ from aegis.exceptions import (
     IndexInconsistencyError,
     MemoryPressureAlert,
     PolicyValidationError,
+    ProfilerError,
     SchemaMismatchError,
     ScrubVerificationError,
     SnapshotCorruptError,
@@ -25,13 +26,20 @@ from aegis.exceptions import (
     SnapshotPolicyMismatchError,
     SpoolError,
     SpoolFullError,
+    StalePolicyEpochError,
     UnclassifiedColumnError,
     UnregisteredQuasiIdentifierAlert,
 )
 from aegis.gate import AegisGate
 from aegis.hydrator import Hydrator
 from aegis.identifiers import verify_identifiers
-from aegis.keys import decode_key, load_audit_key, load_spool_key
+from aegis.keys import (
+    decode_key,
+    load_audit_key,
+    load_spool_key,
+    load_vault_key,
+    load_vault_keyring,
+)
 from aegis.ledger import AuditLedger, verify_ledger
 from aegis.logging import AegisLogFormatter, configure_logging
 from aegis.metrics import AegisMetricsCollector, register_collector
@@ -42,7 +50,7 @@ from aegis.reconciler import Reconciler
 from aegis.snapshotter import Snapshotter
 from aegis.verifier import verify_index
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 __all__ = [
     "__version__",
     "hash_entity_token",
@@ -50,6 +58,8 @@ __all__ = [
     "decode_key",
     "load_spool_key",
     "load_audit_key",
+    "load_vault_key",
+    "load_vault_keyring",
     "AegisGate",
     "AuditLedger",
     "ErosionEvent",
@@ -71,6 +81,7 @@ __all__ = [
     "ReasonCode",
     "AegisError",
     "PolicyValidationError",
+    "ProfilerError",
     "SchemaMismatchError",
     "UnregisteredQuasiIdentifierAlert",
     "MemoryPressureAlert",
@@ -87,6 +98,7 @@ __all__ = [
     "ConfigurationError",
     "EngineFaultError",
     "CommitConflictError",
+    "StalePolicyEpochError",
     "CommitFailedError",
     "CapabilityNotSupportedError",
     "EnforcementPointError",

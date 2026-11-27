@@ -1,0 +1,27 @@
+site_name: Aegis — Privacy Gate Engine
+site_description: Real-time (k, l)-anonymity enforcement engine with encrypted raw-QI vault and policy epochs.
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - content.code.copy
+nav:
+  - Architecture: architecture.md
+  - Operations: operations.md
+  - Threat Model: threat-model.md
+  - Cryptography & Vault: cryptography-and-vault.md
+  - Policy Epochs & Migration: policy-epochs-and-migration.md
+  - Error Codes Catalog: error-codes.md
+  - Deviations: deviations.md
+  - Benchmarks: benchmark-comparison.md
+  - Soak Report: soak-test-report.md
+  - Oracle Callout Spike: m4-oracle-callout-spike.md
+  - Engineering Notes:
+    - DuckDB Stats: notes/duckdb-stats.md
+    - PyO3 Integration: notes/pyo3.md
+  - Architecture Decision Records:
+    - ADR-001 Stage 2 Structure: adr/0001-stage2-structure.md
+    - ADR-003 Coalescing Windows: adr/0003-coalescing-window-evaluation.md
+    - ADR-004 Encrypted Raw-QI Vault: adr/0004-encrypted-raw-qi-vault.md
+    - ADR-005 Policy Epochs & Entity Rekeying: adr/0005-policy-epochs-and-entity-rekeying.md

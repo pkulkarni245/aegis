@@ -1,6 +1,6 @@
 [package]
 name = "aegis-c"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [lib]
@@ -8,7 +8,7 @@ name = "aegis"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-aegis-core = { path = "../aegis-core", version = "0.2.0" }
+aegis-core = { path = "../aegis-core", version = "0.3.0" }
 arrow-array = "59"
 arrow-schema = "59"
 serde_json = "1.0"
