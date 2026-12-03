@@ -5,7 +5,7 @@
 | Document version | 1.0.0 |
 | Parent specification | `REQUIREMENTS_SPECIFICATION_v3.md` version 3.0.0 (referred to as "the spec") |
 | Audience | An agentic programmer (or engineer) implementing Aegis from scratch |
-| Target repository | `/home/pavan/aegis`, MIT License |
+| Target repository | `aegis`, MIT License |
 | Date | 2026-10-16 |
 
 This document turns the spec into concrete build instructions: toolchain, repository layout, data structures, algorithms, file formats, interfaces, tests and an ordered task list. Low-level requirements have identifiers `LLR-<AREA>-<NNN>` and trace to spec requirements (`AEG-...`).
@@ -91,7 +91,7 @@ pytest -q -m "not external and not slow"
 
 | ID | Requirement |
 | :--- | :--- |
-| LLR-BOOT-001 | Create `/home/pavan/aegis`, run `git init`, add `.gitignore` (Rust `target/`, Python caches, `.venv/`, `*.so`, `state/`, `spool/`, benchmark outputs). |
+| LLR-BOOT-001 | Create the `aegis` repository directory, run `git init`, add `.gitignore` (Rust `target/`, Python caches, `.venv/`, `*.so`, `state/`, `spool/`, benchmark outputs). |
 | LLR-BOOT-002 | `LICENSE`: MIT, copyright year 2026, holder taken from `git config user.name`. |
 | LLR-BOOT-003 | Create the GitHub repository with `gh repo create aegis --private --source . --remote origin --push` (private until the owner decides otherwise, spec O1). |
 | LLR-BOOT-004 | `pyproject.toml`: build backend `maturin`; `[tool.maturin] python-source = "python"`, `module-name = "aegis._core"`, `manifest-path = "crates/aegis-py/Cargo.toml"`, features `pyo3/extension-module`. Distribution name `aegis` for local use (PyPI name to be decided before publishing). Console script `aegis = "aegis.cli.main:main"`. |

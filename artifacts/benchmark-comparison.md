@@ -2,7 +2,7 @@
 
 This document provides a comparative analysis of Aegis benchmark results measured across two distinct hardware profiles:
 1. **2-vCPU Cloud Development Host**: `Intel Xeon @ 2.20GHz`, 2 vCPUs, 3.83 GB RAM (virtualized container/VM).
-2. **16-vCPU Dedicated Server Host**: `AMD EPYC 7B13`, 16 vCPUs, 31.35 GB RAM, 99 GB Persistent SSD (`trialvm`).
+2. **16-vCPU Dedicated Server Host**: `AMD EPYC 7B13`, 16 vCPUs, 31.35 GB RAM, 99 GB Persistent SSD (`16-vcpu-gcp-vm`).
 
 ---
 

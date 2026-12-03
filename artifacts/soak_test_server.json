@@ -1,6 +1,6 @@
 {
   "system": {
-    "host": "trialvm (GCP)",
+    "host": "16-vcpu-gcp-vm (GCP)",
     "cpu_model": "AMD EPYC 7B13",
     "vcpus": 16,
     "ram_total_gb": 62.8,

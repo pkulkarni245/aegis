@@ -6,7 +6,7 @@
 | Status | Final specification for implementation. Supersedes 2.3.0 and all earlier drafts. |
 | Classification | Engineering design and implementation specification |
 | Companion document | `IMPLEMENTATION_REQUIREMENTS.md` (low-level requirements for implementers) |
-| Target repository | `/home/pavan/aegis` (GitHub repository of the same name), MIT License |
+| Target repository | `aegis` (GitHub repository), MIT License |
 | Research lineage | `privacy_drift` Milestones 1-3, `demo/THEORETICAL_FOUNDATIONS_HANDOUT.md`, `demo/PRESENTATION_THEORY_AND_SCRIPT.md` |
 | Date | 2026-10-16 |
 
@@ -855,7 +855,7 @@ P1 exit requires a 24-hour soak at a sustained rate, with random process kills e
 | 27 | Arrow C Data Interface across the Python and Rust boundary | Kept | |
 | 28 | Prometheus or OpenTelemetry metrics plus in-process stats API | Kept | Per-batch histograms; no value labels |
 | 29 | Human-written code style rules | Kept | Section 9 |
-| 30 | Product name Aegis; new repository in `/home/pavan/aegis` and on GitHub | Kept | |
+| 30 | Product name Aegis; new repository `aegis` on GitHub | Kept | |
 
 ### 12.2 Decisions Made on 2026-10-15
 

@@ -1,13 +1,13 @@
 # Aegis Soak and Long-Run Stability Test Report
 
-This document reports the methodology, telemetry, and verification results from the extended soak and stability evaluation executed on dedicated server hardware (`trialvm`).
+This document reports the methodology, telemetry, and verification results from the extended soak and stability evaluation executed on dedicated server hardware (`16-vcpu-gcp-vm`).
 
 ---
 
 ## 1. System Environment and Test Configuration
 
 ### Hardware and OS Specifications
-- **Host**: Google Cloud Compute Engine instance (`trialvm`)
+- **Host**: Google Cloud Compute Engine instance (`16-vcpu-gcp-vm`)
 - **CPU**: AMD EPYC 7B13 (16 vCPUs, 2.45 GHz base, 3.50 GHz boost)
 - **Memory**: 62.8 GiB DDR4 RAM
 - **Storage**: 100 GB Persistent SSD (`/dev/sda1` on ext4)
