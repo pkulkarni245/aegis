@@ -20,8 +20,9 @@ INTERCEPTOR_CATALOG_URI = os.getenv("INTERCEPTOR_CATALOG_URI", "http://catalog-i
 INTERCEPTOR_HEALTH_URL = os.getenv("INTERCEPTOR_HEALTH_URL", "http://catalog-interceptor:8181/health")
 INTERCEPTOR_HISTORY_URL = os.getenv("INTERCEPTOR_HISTORY_URL", "http://catalog-interceptor:8181/drift/history")
 S3_ENDPOINT = os.getenv("AWS_S3_ENDPOINT", "http://minio:9000")
-S3_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY_ID", "admin")
-S3_SECRET_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "password123")
+# Local dev credentials must be provided via environment variables (no hardcoded defaults)
+S3_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY_ID", "")
+S3_SECRET_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
 S3_WAREHOUSE = os.getenv("S3_WAREHOUSE", "s3://warehouse/")
 CATALOG_NAME = "demo"
 NAMESPACE = "default"

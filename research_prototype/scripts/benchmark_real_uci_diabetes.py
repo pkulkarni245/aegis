@@ -1,5 +1,6 @@
 import os
 import sys
+from pathlib import Path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import time
 import json
@@ -260,7 +261,7 @@ def run_uci_diabetes_benchmark():
         }
     }
 
-    out_file = "/home/pavan/privacy_drift/benchmark_uci_diabetes_results.json"
+    out_file = Path(__file__).resolve().parents[1] / "benchmark_uci_diabetes_results.json"
     with open(out_file, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nFull results saved to {out_file}")

@@ -7,6 +7,7 @@ mobility records across a simulated 20-file Apache Iceberg/Delta lakehouse layou
 
 import os
 import sys
+from pathlib import Path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import time
 import json
@@ -330,7 +331,7 @@ def run_multimillion_benchmark():
         }
     }
 
-    out_path = "/home/pavan/privacy_drift/benchmark_multimillion_real_results.json"
+    out_path = Path(__file__).resolve().parents[1] / "benchmark_multimillion_real_results.json"
     with open(out_path, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nBenchmark results saved to {out_path}")

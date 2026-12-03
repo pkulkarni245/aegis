@@ -337,14 +337,14 @@ Modern streaming lakehouses don't have to leak singletons. And people like Marga
 
 ### Resources & Source Code
 * **Aegis Open-Source Engine**: [pkulkarni245/aegis](https://github.com/pkulkarni245/aegis) (`v0.2.0`, MIT License)
-* **Research Paper**: [AEGIS_RESEARCH_PAPER.md](file:///home/pavan/privacy_drift/AEGIS_RESEARCH_PAPER.md) (October 2026)
-* **Architectural Decisions & Evaluation Report**: [AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md)
+* **Research Paper**: [AEGIS_RESEARCH_PAPER.md](../paper/AEGIS_RESEARCH_PAPER.md) (October 2026)
+* **Architectural Decisions & Evaluation Report**: [AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md](../research_prototype/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md)
 * **Core Python Implementation**:
-  * Dual-Stage Spatial-Trie Engine: [`HybridSpatialTrieEngine`](file:///home/pavan/privacy_drift/app/hybrid_spatial_trie_engine.py#L25)
-  * Adaptive In-Memory Prefix Trie: [`PrefixTrie`](file:///home/pavan/privacy_drift/app/prefix_trie.py#L15)
-  * 1D Morton Z-Order Engine: [`ZOrderPrivacyEngine`](file:///home/pavan/privacy_drift/app/zorder_privacy_engine.py#L20)
-  * NMI Subspace Clique Partitioning: [`SubspaceEngine`](file:///home/pavan/privacy_drift/app/subspace_engine.py#L20)
-  * FastCatalog REST Proxy Interceptor: [`catalog_interceptor.py`](file:///home/pavan/privacy_drift/app/catalog_interceptor.py#L30)
+  * Dual-Stage Spatial-Trie Engine: [`HybridSpatialTrieEngine`](../research_prototype/app/hybrid_spatial_trie_engine.py#L25)
+  * Adaptive In-Memory Prefix Trie: [`PrefixTrie`](../research_prototype/app/prefix_trie.py#L15)
+  * 1D Morton Z-Order Engine: [`ZOrderPrivacyEngine`](../research_prototype/app/zorder_privacy_engine.py#L20)
+  * NMI Subspace Clique Partitioning: [`SubspaceEngine`](../research_prototype/app/subspace_engine.py#L20)
+  * FastCatalog REST Proxy Interceptor: [`catalog_interceptor.py`](../research_prototype/app/catalog_interceptor.py#L30)
 
 ---
 

@@ -2,6 +2,7 @@
 """Apply comprehensive revisions to paper/main.tex cleanly."""
 
 import re
+from pathlib import Path
 
 def replace_region(text, start_pat, end_pat, replacement, include_end=False):
     start = text.find(start_pat)
@@ -15,7 +16,7 @@ def replace_region(text, start_pat, end_pat, replacement, include_end=False):
     return text[:start] + replacement + text[end:]
 
 def main():
-    path = "/home/pavan/privacy_drift/paper/main.tex"
+    path = Path(__file__).resolve().parent / "main.tex"
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
 

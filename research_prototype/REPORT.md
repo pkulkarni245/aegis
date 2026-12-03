@@ -464,15 +464,15 @@ A complete, production-ready codebase has been engineered, implemented, and empi
 
 | Module / Artifact | Physical Path | Primary Functional Deliverables & Implementation Highlights |
 | :--- | :--- | :--- |
-| **Algorithmic Core** | [`app/drift_algorithm.py`](file:///home/pavan/privacy_drift/app/drift_algorithm.py) | - Implements `ColumnBounds` dataclass with geometric span ($R_i = \max(U_i - L_i + 1, 1.0)$) and effective cardinality ($D_i = \min(\text{NDV}, R_i)$).<br>- Implements `MaxEntMondrianEstimator` for $O(1)$ analytical density estimation ($k_{est} = \frac{N}{\min(V, D_{joint})}$).<br>- Computes structured `DriftEvaluationResult` diagnostics with full per-column breakdown. |
-| **Binary Manifest Engine** | [`app/manifest_parser.py`](file:///home/pavan/privacy_drift/app/manifest_parser.py) | - Implements `decode_iceberg_bound()` and `encode_iceberg_bound()` with low-level binary bit-level unpackers for 8 Iceberg types (`int`, `long`, `float`, `double`, `string`, `boolean`, `date`, `timestamp`).<br>- Implements streaming Avro parser (`ManifestParser`) using `fastavro` to parse manifests and manifest-lists without scanning tables.<br>- Implements `ManifestWriter` builder for generating valid Iceberg Avro binary metadata. |
-| **Puffin & Theta Sketch Deserializer** | [`app/puffin_parser.py`](file:///home/pavan/privacy_drift/app/puffin_parser.py) | - Implements `PuffinParser` decoding Iceberg Puffin (`PFA1` magic byte) container files, JSON footers, and blob offsets.<br>- Deserializes Apache DataSketches compact Theta sketch blobs via native C++ Python bindings (`datasketches`) in $<0.2\text{ms}$.<br>- Implements `PuffinWriter` to construct Puffin statistics files embedding Theta sketches. |
-| **FastAPI Interceptor Gateway** | [`app/catalog_interceptor.py`](file:///home/pavan/privacy_drift/app/catalog_interceptor.py) | - Implements asynchronous high-concurrency reverse-proxy (`httpx.AsyncClient`) intercepting Iceberg REST OpenAPI v1 commits (`POST /v1/namespaces/{ns}/tables/{table}`).<br>- Extracts manifest-list and Puffin URIs, evaluates privacy drift in $<2\text{ms}$ pre-commit.<br>- Enforces protocol invariant `HTTP 400 Bad Request` (`IcebergErrorResponse` schema) on violation, aborting Spark transactions without OCC retry loops.<br>- Provides `/health` and `/drift/history` monitoring endpoints. |
-| **Multi-Protocol Storage Engine** | [`app/s3_storage.py`](file:///home/pavan/privacy_drift/app/s3_storage.py) | - Implements `StorageReader` abstracting `s3://`, `s3a://`, `file://`, and local filesystem paths.<br>- Configured for MinIO and AWS S3 with Path-Style Addressing and Signature Version 4. |
-| **In-Memory Mock REST Catalog** | [`app/mock_iceberg_catalog.py`](file:///home/pavan/privacy_drift/app/mock_iceberg_catalog.py) | - Implements standalone Iceberg REST catalog handling namespaces, snapshot commits, and versioned JSON metadata state (`v1.json` $\to$ `v3.json`) for local integration tests without cloud dependencies. |
-| **Pipeline & Verification Scripts** | [`scripts/`](file:///home/pavan/privacy_drift/scripts/) | - `adult_census_downloader.py`: Prepares baseline (10,000 rows), dense slices (3,000 rows), and sparse outliers (12 rows).<br>- `inspect_and_verify_all.py`: Multi-threaded runner executing live 3-transaction commit simulations.<br>- `run_standalone_demo.py`, `seed_data.py`, `test_drift_scenarios.py`: Interactive CLI and scenario testing runners. |
-| **Automated Pytest Test Suite** | [`tests/`](file:///home/pavan/privacy_drift/tests/) | - 16 comprehensive unit and integration tests across 5 test suites (`test_drift_algorithm.py`, `test_manifest_parser.py`, `test_puffin_parser.py`, `test_catalog_interceptor.py`, `test_end_to_end.py`), achieving 100% test pass rate in $<1.5\text{s}$. |
-| **Container & Cloud Topology** | [`docker-compose.yml`](file:///home/pavan/privacy_drift/docker-compose.yml), `Dockerfile.*` | - Orchestrates MinIO S3 object storage (ports 9000/9001), Tabular Iceberg REST Catalog (port 8182), FastAPI Privacy Drift Interceptor (port 8181), and PySpark Iceberg 3.5.0 container. |
+| **Algorithmic Core** | [`app/drift_algorithm.py`](app/drift_algorithm.py) | - Implements `ColumnBounds` dataclass with geometric span ($R_i = \max(U_i - L_i + 1, 1.0)$) and effective cardinality ($D_i = \min(\text{NDV}, R_i)$).<br>- Implements `MaxEntMondrianEstimator` for $O(1)$ analytical density estimation ($k_{est} = \frac{N}{\min(V, D_{joint})}$).<br>- Computes structured `DriftEvaluationResult` diagnostics with full per-column breakdown. |
+| **Binary Manifest Engine** | [`app/manifest_parser.py`](app/manifest_parser.py) | - Implements `decode_iceberg_bound()` and `encode_iceberg_bound()` with low-level binary bit-level unpackers for 8 Iceberg types (`int`, `long`, `float`, `double`, `string`, `boolean`, `date`, `timestamp`).<br>- Implements streaming Avro parser (`ManifestParser`) using `fastavro` to parse manifests and manifest-lists without scanning tables.<br>- Implements `ManifestWriter` builder for generating valid Iceberg Avro binary metadata. |
+| **Puffin & Theta Sketch Deserializer** | [`app/puffin_parser.py`](app/puffin_parser.py) | - Implements `PuffinParser` decoding Iceberg Puffin (`PFA1` magic byte) container files, JSON footers, and blob offsets.<br>- Deserializes Apache DataSketches compact Theta sketch blobs via native C++ Python bindings (`datasketches`) in $<0.2\text{ms}$.<br>- Implements `PuffinWriter` to construct Puffin statistics files embedding Theta sketches. |
+| **FastAPI Interceptor Gateway** | [`app/catalog_interceptor.py`](app/catalog_interceptor.py) | - Implements asynchronous high-concurrency reverse-proxy (`httpx.AsyncClient`) intercepting Iceberg REST OpenAPI v1 commits (`POST /v1/namespaces/{ns}/tables/{table}`).<br>- Extracts manifest-list and Puffin URIs, evaluates privacy drift in $<2\text{ms}$ pre-commit.<br>- Enforces protocol invariant `HTTP 400 Bad Request` (`IcebergErrorResponse` schema) on violation, aborting Spark transactions without OCC retry loops.<br>- Provides `/health` and `/drift/history` monitoring endpoints. |
+| **Multi-Protocol Storage Engine** | [`app/s3_storage.py`](app/s3_storage.py) | - Implements `StorageReader` abstracting `s3://`, `s3a://`, `file://`, and local filesystem paths.<br>- Configured for MinIO and AWS S3 with Path-Style Addressing and Signature Version 4. |
+| **In-Memory Mock REST Catalog** | [`app/mock_iceberg_catalog.py`](app/mock_iceberg_catalog.py) | - Implements standalone Iceberg REST catalog handling namespaces, snapshot commits, and versioned JSON metadata state (`v1.json` $\to$ `v3.json`) for local integration tests without cloud dependencies. |
+| **Pipeline & Verification Scripts** | [`scripts/`](scripts/) | - `adult_census_downloader.py`: Prepares baseline (10,000 rows), dense slices (3,000 rows), and sparse outliers (12 rows).<br>- `inspect_and_verify_all.py`: Multi-threaded runner executing live 3-transaction commit simulations.<br>- `run_standalone_demo.py`, `seed_data.py`, `test_drift_scenarios.py`: Interactive CLI and scenario testing runners. |
+| **Automated Pytest Test Suite** | [`tests/`](tests/) | - 16 comprehensive unit and integration tests across 5 test suites (`test_drift_algorithm.py`, `test_manifest_parser.py`, `test_puffin_parser.py`, `test_catalog_interceptor.py`, `test_end_to_end.py`), achieving 100% test pass rate in $<1.5\text{s}$. |
+| **Container & Cloud Topology** | [`docker-compose.yml`](docker-compose.yml), `Dockerfile.*` | - Orchestrates MinIO S3 object storage (ports 9000/9001), Tabular Iceberg REST Catalog (port 8182), FastAPI Privacy Drift Interceptor (port 8181), and PySpark Iceberg 3.5.0 container. |
 
 ---
 
@@ -568,7 +568,7 @@ The engineering lifecycle was executed in five sequential phases:
 
 ### 6.5 Low-Level Binary Bound Decoding Engine
 
-Apache Iceberg serializes primitive column bounds into raw binary byte buffers inside Avro manifest files. To extract bounds in sub-millisecond time, we implemented `decode_iceberg_bound()` in [`app/manifest_parser.py`](file:///home/pavan/privacy_drift/app/manifest_parser.py) supporting all primitive data types:
+Apache Iceberg serializes primitive column bounds into raw binary byte buffers inside Avro manifest files. To extract bounds in sub-millisecond time, we implemented `decode_iceberg_bound()` in [`app/manifest_parser.py`](app/manifest_parser.py) supporting all primitive data types:
 
 ```python
 def decode_iceberg_bound(raw_bytes: bytes, type_hint: str = "int") -> Union[int, float, str, bool]:
@@ -618,7 +618,7 @@ Iceberg Puffin files store probabilistic sketches using the following binary lay
 +---------------------------------------------------------------------------------------------------+
 ```
 
-Our implementation in [`app/puffin_parser.py`](file:///home/pavan/privacy_drift/app/puffin_parser.py) reads the trailer, locates the footer JSON, extracts the Theta sketch bytes, and calls native C++ bindings via Python’s `datasketches` library:
+Our implementation in [`app/puffin_parser.py`](app/puffin_parser.py) reads the trailer, locates the footer JSON, extracts the Theta sketch bytes, and calls native C++ bindings via Python’s `datasketches` library:
 
 ```python
 sketch = datasketches.compact_theta_sketch.deserialize(blob_bytes)
@@ -631,7 +631,7 @@ This retrieves the exact Number of Distinct Values (NDVs) in microseconds withou
 
 ### 6.7 Gateway Reverse-Proxy & Asynchronous Request Interception
 
-The FastAPI interceptor ([`app/catalog_interceptor.py`](file:///home/pavan/privacy_drift/app/catalog_interceptor.py)) uses asynchronous I/O (`httpx.AsyncClient`) to proxy non-commit requests transparently while intercepting table commits:
+The FastAPI interceptor ([`app/catalog_interceptor.py`](app/catalog_interceptor.py)) uses asynchronous I/O (`httpx.AsyncClient`) to proxy non-commit requests transparently while intercepting table commits:
 
 ```python
 @app.post("/v1/namespaces/{namespace}/tables/{table}")
@@ -752,7 +752,7 @@ The catalog maintains the official version history of the table metadata under `
 
 ### 9.1 Live Multi-Transaction Execution Ledger
 
-The full pipeline was verified live using [`scripts/inspect_and_verify_all.py`](file:///home/pavan/privacy_drift/scripts/inspect_and_verify_all.py). The results demonstrate clear discrimination between safe and violating batches:
+The full pipeline was verified live using [`scripts/inspect_and_verify_all.py`](scripts/inspect_and_verify_all.py). The results demonstrate clear discrimination between safe and violating batches:
 
 | Transaction ID | Batch Description | Rows ($N$) | Manifest Bounds & NDVs | Joint Space ($M$) | Estimated Density ($k_{est}$) | Latency | Gateway Action |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -827,13 +827,13 @@ To demonstrate the real-world operational benefit of this system, we benchmarked
 
 ### 9.4 Automated Pytest Suite Results (16 Passing Tests)
 
-The entire codebase is validated by 16 automated tests in [`tests/`](file:///home/pavan/privacy_drift/tests/) covering mathematical algorithms, Avro decoders, Puffin Theta sketch parsers, FastAPI interceptor endpoints, and end-to-end commit lifecycles:
+The entire codebase is validated by 16 automated tests in [`tests/`](tests/) covering mathematical algorithms, Avro decoders, Puffin Theta sketch parsers, FastAPI interceptor endpoints, and end-to-end commit lifecycles:
 
 ```bash
 $ python3 -m pytest tests/ -v
 ============================= test session starts ==============================
 platform linux -- Python 3.11.2, pytest-9.1.1, pluggy-1.6.0 -- /usr/bin/python3
-rootdir: /home/pavan/privacy_drift
+rootdir: research_prototype
 
 tests/test_catalog_interceptor.py::test_health_check PASSED              [  6%]
 tests/test_catalog_interceptor.py::test_direct_drift_eval_endpoint PASSED [ 12%]
@@ -947,7 +947,7 @@ To transition these theoretical advancements into the production pipeline, the e
 ## 12. Appendices: Complete Codebase Artifacts
 
 ### Appendix A: Core MaxEnt Mondrian Estimator (`drift_algorithm.py`)
-**File Link:** [`app/drift_algorithm.py`](file:///home/pavan/privacy_drift/app/drift_algorithm.py)
+**File Link:** [`app/drift_algorithm.py`](app/drift_algorithm.py)
 ```python
 """
 drift_algorithm.py - MaxEnt Mondrian Privacy Drift Estimator
@@ -1068,7 +1068,7 @@ class MaxEntMondrianEstimator:
 ---
 
 ### Appendix B: FastAPI REST Interceptor Gateway (`catalog_interceptor.py`)
-**File Link:** [`app/catalog_interceptor.py`](file:///home/pavan/privacy_drift/app/catalog_interceptor.py)
+**File Link:** [`app/catalog_interceptor.py`](app/catalog_interceptor.py)
 ```python
 """
 catalog_interceptor.py - FastAPI REST Gateway & Protocol Enforcement
@@ -1251,7 +1251,7 @@ async def forward_to_backend(request: Request, body_bytes: bytes, override_path:
 ---
 
 ### Appendix C: Avro Manifest & Binary Bounds Decoder (`manifest_parser.py`)
-**File Link:** [`app/manifest_parser.py`](file:///home/pavan/privacy_drift/app/manifest_parser.py)
+**File Link:** [`app/manifest_parser.py`](app/manifest_parser.py)
 ```python
 """
 manifest_parser.py - Avro Manifest & Binary Bounds Parser
@@ -1397,7 +1397,7 @@ class ManifestWriter:
 ---
 
 ### Appendix D: Puffin Format & Theta Sketch Deserializer (`puffin_parser.py`)
-**File Link:** [`app/puffin_parser.py`](file:///home/pavan/privacy_drift/app/puffin_parser.py)
+**File Link:** [`app/puffin_parser.py`](app/puffin_parser.py)
 ```python
 """
 puffin_parser.py - Puffin Parser & DataSketches Theta Sketch Deserializer
@@ -1454,7 +1454,7 @@ class PuffinWriter:
 ---
 
 ### Appendix E: Multi-Protocol Storage Engine (`s3_storage.py`)
-**File Link:** [`app/s3_storage.py`](file:///home/pavan/privacy_drift/app/s3_storage.py)
+**File Link:** [`app/s3_storage.py`](app/s3_storage.py)
 ```python
 """
 s3_storage.py - Multi-Protocol S3/MinIO & Local URI Storage Reader
@@ -1466,8 +1466,8 @@ from botocore.client import Config
 class StorageReader:
     def __init__(self, s3_endpoint_url: Optional[str] = None):
         self.s3_endpoint_url = s3_endpoint_url or os.getenv("AWS_S3_ENDPOINT", "http://minio:9000")
-        self.aws_access_key = os.getenv("AWS_ACCESS_KEY_ID", "admin")
-        self.aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY", "password123")
+        self.aws_access_key = os.getenv("AWS_ACCESS_KEY_ID", "<local-dev-access-key>")
+        self.aws_secret_key = os.getenv("AWS_SECRET_ACCESS_KEY", "<local-dev-secret>")
         self._s3_client = None
 
     @property
@@ -1494,7 +1494,7 @@ class StorageReader:
 ---
 
 ### Appendix F: In-Memory Mock Iceberg REST Catalog (`mock_iceberg_catalog.py`)
-**File Link:** [`app/mock_iceberg_catalog.py`](file:///home/pavan/privacy_drift/app/mock_iceberg_catalog.py)
+**File Link:** [`app/mock_iceberg_catalog.py`](app/mock_iceberg_catalog.py)
 ```python
 """
 mock_iceberg_catalog.py - In-Memory Apache Iceberg REST Catalog
@@ -1532,7 +1532,7 @@ async def commit_table(namespace: str, table: str, request: Request):
 ---
 
 ### Appendix G: Comprehensive Verification Suite (`inspect_and_verify_all.py`)
-**File Link:** [`scripts/inspect_and_verify_all.py`](file:///home/pavan/privacy_drift/scripts/inspect_and_verify_all.py)
+**File Link:** [`scripts/inspect_and_verify_all.py`](scripts/inspect_and_verify_all.py)
 ```python
 """
 inspect_and_verify_all.py - Full Pipeline Live Verification Runner
@@ -1614,7 +1614,7 @@ if __name__ == "__main__":
 ---
 
 ### Appendix H: Docker Compose Infrastructure (`docker-compose.yml`)
-**File Link:** [`docker-compose.yml`](file:///home/pavan/privacy_drift/docker-compose.yml)
+**File Link:** [`docker-compose.yml`](docker-compose.yml)
 ```yaml
 version: "3.8"
 networks:
@@ -1626,8 +1626,8 @@ services:
     image: minio/minio:RELEASE.2024-05-10T01-41-38Z
     container_name: minio
     environment:
-      - MINIO_ROOT_USER=admin
-      - MINIO_ROOT_PASSWORD=password123
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-<local-dev-user>}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-<local-dev-secret>}
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -1645,8 +1645,8 @@ services:
       - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
       - CATALOG_S3_ENDPOINT=http://minio:9000
       - CATALOG_S3_PATH__STYLE__ACCESS=true
-      - CATALOG_S3_ACCESS__KEY__ID=admin
-      - CATALOG_S3_SECRET__ACCESS__KEY=password123
+      - CATALOG_S3_ACCESS__KEY__ID=${MINIO_ROOT_USER:-<local-dev-user>}
+      - CATALOG_S3_SECRET__ACCESS__KEY=${MINIO_ROOT_PASSWORD:-<local-dev-secret>}
     ports:
       - "8182:8181"
     networks:
@@ -1665,8 +1665,8 @@ services:
       - PRIVACY_K_THRESHOLD=5.0
       - QUASI_IDENTIFIERS=age,hours_per_week,hours-per-week,education_num
       - AWS_S3_ENDPOINT=http://minio:9000
-      - AWS_ACCESS_KEY_ID=admin
-      - AWS_SECRET_ACCESS_KEY=password123
+      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER:-<local-dev-user>}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:-<local-dev-secret>}
     ports:
       - "8181:8181"
     networks:
@@ -1683,8 +1683,8 @@ services:
     environment:
       - INTERCEPTOR_CATALOG_URI=http://catalog-interceptor:8181/v1
       - AWS_S3_ENDPOINT=http://minio:9000
-      - AWS_ACCESS_KEY_ID=admin
-      - AWS_SECRET_ACCESS_KEY=password123
+      - AWS_ACCESS_KEY_ID=${MINIO_ROOT_USER:-<local-dev-user>}
+      - AWS_SECRET_ACCESS_KEY=${MINIO_ROOT_PASSWORD:-<local-dev-secret>}
       - S3_WAREHOUSE=s3://warehouse/
     volumes:
       - ./scripts:/workspace/scripts

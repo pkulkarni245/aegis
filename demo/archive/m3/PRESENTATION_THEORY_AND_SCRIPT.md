@@ -1,6 +1,6 @@
 # Privacy Drift in Modern Lakehouses: Theoretical Foundations, Database Landscape & Presenter Guide
 
-This document provides a comprehensive theoretical reference, an accessible high-level primer, and an exact slide-by-slide presenter script for the **Apache Iceberg Privacy Drift Interceptor Gate** demonstration ([presentation.html](file:///home/pavan/privacy_drift/demo/presentation.html)).
+This document provides a comprehensive theoretical reference, an accessible high-level primer, and an exact slide-by-slide presenter script for the **Apache Iceberg Privacy Drift Interceptor Gate** demonstration ([presentation.html](../../presentation.html)).
 
 ---
 
@@ -431,7 +431,7 @@ To resolve the Cartesian Spoof vulnerability without incurring multi-second disk
 
 # 4. Slide-by-Slide Presenter Script (All 8 Slides + Q&A Guide)
 
-The following presentation script corresponds to the interactive demonstration generated at [presentation.html](file:///home/pavan/privacy_drift/demo/presentation.html).
+The following presentation script corresponds to the interactive demonstration generated at [presentation.html](../../presentation.html).
 
 ---
 

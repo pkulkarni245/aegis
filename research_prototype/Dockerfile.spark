@@ -26,8 +26,8 @@ RUN curl -sS -o /opt/spark/jars/iceberg-spark-runtime-${SPARK_VERSION}-${ICEBERG
 ENV PYTHONUNBUFFERED=1 \
     INTERCEPTOR_CATALOG_URI=http://catalog-interceptor:8181/v1 \
     AWS_S3_ENDPOINT=http://minio:9000 \
-    AWS_ACCESS_KEY_ID=admin \
-    AWS_SECRET_ACCESS_KEY=password123 \
+    AWS_ACCESS_KEY_ID="" \
+    AWS_SECRET_ACCESS_KEY="" \
     S3_WAREHOUSE=s3://warehouse/
 
 WORKDIR /workspace/scripts

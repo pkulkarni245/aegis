@@ -25,8 +25,9 @@ class StorageReader:
         region_name: str = "us-east-1",
     ):
         self.s3_endpoint_url = s3_endpoint_url or os.getenv("AWS_S3_ENDPOINT", "http://minio:9000")
-        self.aws_access_key = aws_access_key_id or os.getenv("AWS_ACCESS_KEY_ID", "admin")
-        self.aws_secret_key = aws_secret_access_key or os.getenv("AWS_SECRET_ACCESS_KEY", "password123")
+        # Local dev credentials must be provided via environment variables (no hardcoded defaults)
+        self.aws_access_key = aws_access_key_id or os.getenv("AWS_ACCESS_KEY_ID", "")
+        self.aws_secret_key = aws_secret_access_key or os.getenv("AWS_SECRET_ACCESS_KEY", "")
         self.region_name = region_name or os.getenv("AWS_REGION", "us-east-1")
 
         self._s3_client = None

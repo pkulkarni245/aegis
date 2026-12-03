@@ -22,7 +22,7 @@ import re
 import subprocess
 from pathlib import Path
 
-OUT_DIR = Path("/home/pavan/privacy_drift/paper/figures")
+OUT_DIR = Path(__file__).resolve().parent / "figures"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 COMMON_STYLE = """

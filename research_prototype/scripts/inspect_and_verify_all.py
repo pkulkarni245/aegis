@@ -67,7 +67,7 @@ def print_database_configurations():
         "Storage Layer (S3 / MinIO / Local Lakehouse)": {
             "Warehouse URI": "s3://warehouse/ or /tmp/privacy_drift_warehouse/",
             "S3 Endpoint": os.getenv("AWS_S3_ENDPOINT", "http://minio:9000 (or local storage fallback)"),
-            "Access Key ID": os.getenv("AWS_ACCESS_KEY_ID", "admin"),
+            "Access Key ID": os.getenv("AWS_ACCESS_KEY_ID", "<unset>"),
             "Secret Access Key": "********",
             "Path Style Access": "true",
             "Data Format": "Apache Parquet (ZSTD compressed)",

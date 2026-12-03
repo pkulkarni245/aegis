@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import time
 import json
 import random
@@ -216,7 +217,7 @@ def run_all_evaluations():
         "datasets": [r_adult, r_med, r_fin]
     }
 
-    out_json = "/home/pavan/privacy_drift/spatial_trie_cross_dataset_results.json"
+    out_json = Path(__file__).resolve().parents[1] / "spatial_trie_cross_dataset_results.json"
     with open(out_json, "w") as f:
         json.dump(all_res, f, indent=2)
     print(f"\nAll benchmark results saved to {out_json}")

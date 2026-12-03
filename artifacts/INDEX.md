@@ -1,6 +1,6 @@
 # Aegis Central Artifacts Manifest
 
-This directory (`/home/pavan/aegis/artifacts/`) contains the centrally collected documentation, architectural decisions, operational playbooks, benchmarks, spike reports, and example code for Aegis.
+This directory (`artifacts/`) contains the centrally collected documentation, architectural decisions, operational playbooks, benchmarks, spike reports, and example code for Aegis.
 
 ## Artifact Catalog and Checksums
 
@@ -14,13 +14,13 @@ This directory (`/home/pavan/aegis/artifacts/`) contains the centrally collected
 | `adr-0001-stage2-structure.md` | `docs/adr/0001-stage2-structure.md` | Architectural Decision Record on Stage 2 prefix trie vs packed-key hash map baseline (AEG-IDX-005). | `8c6c6b24cb3c971274241e5c8466a017740636913d8ab8e3847cfb2de38e19bb` |
 | `adr-0003-coalescing-window-evaluation.md` | `docs/adr/0003-coalescing-window-evaluation.md` | Architectural Decision Record evaluating in-memory coalescing window vs durable spooling (AEG-CON-007). | `fef9de600e6d646b2afae8f17dcae78d6230beb2b4d0af25a85233a595a30c8c` |
 | `m4-oracle-callout-spike.md` | `docs/m4-oracle-callout-spike.md` | Feasibility spike report evaluating Oracle 19c extproc and 21c/23c MLE architectures for Mode M4 C ABI callouts. | `fd187bc1ef220f31e9ed24f45a8e7af95ecb76ae1fd2335679a3acbed142a049` |
-| `deviations.md` | `docs/deviations.md` | Deviations and clarifications log detailing local environment notes and benchmark target measurements. | `b87ed64d48a16c5de41ffaba8e79258b31d59a0fb9037fc325b2738b08b7633d` |
+| `deviations.md` | `docs/deviations.md` | Deviations and clarifications log detailing local environment notes and benchmark target measurements. | `e35ee985cb00a430db47694a11125363b9060828832588880d47e9ca0611b714` |
 | `benchmark_latest.json` | `benchmarks/reports/benchmark_latest.json` | Published protocol results across 5 datasets, memory models, batch/thread sweeps, and target assessments. | `9d614ac630a14827e70d33a56e6c47c5d97c29be72458893304841a494908b78` |
-| `benchmark_server_fresh.json` | `benchmarks/reports/benchmark_server_fresh.json` | Fresh verification benchmark results captured on 16-vCPU AMD EPYC 7B13 server instance (`trialvm`). | `961bb6164677fdbea44592cdd14292a7c692c8750ef0cda3c635f929d9f0cb51` |
-| `benchmark-comparison.md` | `docs/benchmark-comparison.md` | Cross-specification benchmark comparison (2-vCPU dev host vs 16-vCPU dedicated AMD EPYC server). | `af4a7089fb9237cdd1757959de8212fce6b3b3414d477a35a470368e6f30e569` |
-| `soak-test-report.md` | `docs/soak-test-report.md` | Extended 5,000,000-row soak and stability report with 199 crash restarts, 499 storage faults, and spool recovery. | `222957bf450daef30b2c11ac7729aaa2a0a20c647a9aa087737c7ce8b2372025` |
-| `soak_test_server.json` | `benchmarks/reports/soak_test_server.json` | Machine-readable telemetry and verification metrics from the 50,000-iteration server soak test. | `e99e3c5c25408799a5257f292873c6cbcf8c32ad2a5b5fafb140b86cd6fedb0d` |
+| `benchmark_server_fresh.json` | `benchmarks/reports/benchmark_server_fresh.json` | Fresh verification benchmark results captured on 16-vCPU AMD EPYC 7B13 server instance (`16-vcpu-gcp-vm`). | `961bb6164677fdbea44592cdd14292a7c692c8750ef0cda3c635f929d9f0cb51` |
+| `benchmark-comparison.md` | `docs/benchmark-comparison.md` | Cross-specification benchmark comparison (2-vCPU dev host vs 16-vCPU dedicated AMD EPYC server). | `b4261df43408cf0e361ef47e6894235c79722b791cd2a0f7abd51e0a73644353` |
+| `soak-test-report.md` | `docs/soak-test-report.md` | Extended 5,000,000-row soak and stability report with 199 crash restarts, 499 storage faults, and spool recovery. | `4aceacbd1ef6c70e95a9d86daec9cf4fd427cf228553df7d18957c2afaecd703` |
+| `soak_test_server.json` | `benchmarks/reports/soak_test_server.json` | Machine-readable telemetry and verification metrics from the 50,000-iteration server soak test. | `8bbdd3f040ce040ceb9f7274cb0c4bad0d61c024f2bd08c111ad7680aa490f44` |
 | `run_protocol.py` | `benchmarks/run_protocol.py` | Standalone benchmark protocol runner (AEG-PERF-001..007, AEG-MEM-001..002). | `32c9128742e5141dc5af0c6cacd84e793e8b4db8d8caa87375a01098519d795d` |
 | `duckdb_streaming_gate.py` | `examples/duckdb_streaming_gate.py` | End-to-end streaming ingestion, quarantine, background reconciliation, and DuckDB storage verification. | `ae0f3d0c9b64460abbce29aecab0b80e0f101b5f50a7be5b1328884c1b5c05b1` |
-| `docker-compose.yml` | `docker-compose.yml` | Microservice stack orchestration for Iceberg proxy, M5 monitor, Prometheus, and reconciler. | `8dde41e89f916bc7bf814fe8c85689e3af2899c21512b84495f9c823cd24a30b` |
+| `docker-compose.yml` | `docker-compose.yml` | Microservice stack orchestration for Iceberg proxy, M5 monitor, Prometheus, and reconciler. | `69a43b634434ac07c8688c3204a60422b2790ab5917cdb8a0061dffff6eb078e` |
 | `production_services_demo.py` | `examples/production_services_demo.py` | End-to-end automated demonstration of Iceberg REST proxy, Prometheus metrics scraping, and M5 monitor. | `619095183054f0b91c8a107e14e3d08a97d8bb27a89c6898d5763d0fdf7866e0` |

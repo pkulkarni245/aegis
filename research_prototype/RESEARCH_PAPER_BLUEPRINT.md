@@ -2,15 +2,15 @@
 
 **Author**: [Pavan Kulkarni](https://pavankulkarni.com/?utm_campaign=ghaegiscodelicense)  
 **Source Artifacts**:
-- [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md)
-- [`REQUIREMENTS_SPECIFICATION_v3.md`](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md)
-- [`M3_report.md`](file:///home/pavan/privacy_drift/M3_report.md)
-- [`MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md`](file:///home/pavan/privacy_drift/MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md)
-- [`MATHEMATICAL_FOUNDATIONS_SUBSPACE_PROJECTIONS.md`](file:///home/pavan/privacy_drift/MATHEMATICAL_FOUNDATIONS_SUBSPACE_PROJECTIONS.md)
-- [`REPORT_COMPLIANCE_EXPERIMENTS.md`](file:///home/pavan/privacy_drift/REPORT_COMPLIANCE_EXPERIMENTS.md)
-- [`docs/adr/0001-stage2-structure.md`](file:///home/pavan/aegis/docs/adr/0001-stage2-structure.md)
-- [`docs/adr/0003-coalescing-window-evaluation.md`](file:///home/pavan/aegis/docs/adr/0003-coalescing-window-evaluation.md)
-- [`docs/threat-model.md`](file:///home/pavan/aegis/docs/threat-model.md)
+- [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md)
+- [`REQUIREMENTS_SPECIFICATION_v3.md`](../REQUIREMENTS_SPECIFICATION_v3.md)
+- [`M3_report.md`](M3_report.md)
+- [`MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md`](MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md)
+- [`MATHEMATICAL_FOUNDATIONS_SUBSPACE_PROJECTIONS.md`](MATHEMATICAL_FOUNDATIONS_SUBSPACE_PROJECTIONS.md)
+- [`REPORT_COMPLIANCE_EXPERIMENTS.md`](REPORT_COMPLIANCE_EXPERIMENTS.md)
+- [`docs/adr/0001-stage2-structure.md`](../docs/adr/0001-stage2-structure.md)
+- [`docs/adr/0003-coalescing-window-evaluation.md`](../docs/adr/0003-coalescing-window-evaluation.md)
+- [`docs/threat-model.md`](../docs/threat-model.md)
 
 ---
 
@@ -51,7 +51,7 @@ Before drafting a single paragraph, the manuscript must anticipate and neutraliz
 
 ### Objection 3: "If Stage 2 (the in-memory Prefix Trie) holds exact counts for all equivalence classes, why does Stage 1 (the Spatial Void Gate) exist at all?"
 **How to defend in the paper ($\S 4.1$ and $\S 4.6$):**
-We must never claim that Stage 1 alone admits records in high dimensions (which would contradict Theorem 4). Instead, we state the exact, mathematically rigorous division of labor established in [`REQUIREMENTS_SPECIFICATION_v3.md`](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md#L76-L82):
+We must never claim that Stage 1 alone admits records in high dimensions (which would contradict Theorem 4). Instead, we state the exact, mathematically rigorous division of labor established in [`REQUIREMENTS_SPECIFICATION_v3.md`](../REQUIREMENTS_SPECIFICATION_v3.md#L76-L82):
 - **Stage 2 (`SpatialTrie`) is authoritative for admission**: Every historical count $c_{\text{hist}}^W(t) > 0$ used to admit a sub-$k$ batch cohort is resolved via Stage 2.
 - **Stage 1 (`SubspaceMortonVoidGate`) is a sound one-sided negative filter ($c_{\text{hist}}^W(t) = 0$)** over storage-native file/row-group bounds $[g(\min), g(\max)]$ decomposed into low-dimensional NMI cliques ($|S_j| \le 3$). It serves three distinct systems functions:
   1. *Fast-Path Negative Short-Circuit*: Rejects out-of-domain values and novel subspace combinations in $O(\sum \log M_j)$ time without traversing the $d$-level trie.
@@ -69,7 +69,7 @@ Be completely transparent and analytical:
 **How to defend in the paper ($\S 3.3$ and $\S 5.5$):**
 State the scope boundaries explicitly in the Threat Model section:
 1. **Homogeneity ($l$-diversity)**: Acknowledge that $k$-anonymity protects against *identity disclosure* (singling out), not *attribute disclosure* when all $k$ members of a class share the same sensitive value. Note that the `SpatialTrie` leaf structure (`u64` counter) can be extended with a compact sensitive-value entropy counter to enforce $l$-diversity in $O(1)$ leaf inspection time.
-2. **Event vs. Entity Multiplicity (`ENTITY` vs. `EVENT` Subject Models)**: Address longitudinal event correlation! If a single patient visits a hospital $k$ times in one batch, row-level counting (`EVENT` model) would falsely treat those $k$ rows as a $k$-anonymous crowd of $k$ people. Aegis explicitly solves this via the **`ENTITY` subject model** ([`REQUIREMENTS_SPECIFICATION_v3.md`](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md#L120)), tracking distinct pseudonymous entity tokens (`128-bit` hashes) per class so that $k$ events from 1 person count as $c(t) = 1$, not $k$.
+2. **Event vs. Entity Multiplicity (`ENTITY` vs. `EVENT` Subject Models)**: Address longitudinal event correlation! If a single patient visits a hospital $k$ times in one batch, row-level counting (`EVENT` model) would falsely treat those $k$ rows as a $k$-anonymous crowd of $k$ people. Aegis explicitly solves this via the **`ENTITY` subject model** ([`REQUIREMENTS_SPECIFICATION_v3.md`](../REQUIREMENTS_SPECIFICATION_v3.md#L120)), tracking distinct pseudonymous entity tokens (`128-bit` hashes) per class so that $k$ events from 1 person count as $c(t) = 1$, not $k$.
 3. **Adversarial Cohort Stuffing ($n-1$ Sybil Attack) & Timing Probes**: Document the implemented active defenses: multi-source provenance thresholds (`AEG-ADV-003`), sliding-window entity burst limiters (`AEG-ADV-004`), reconciler re-verification (`AEG-ADV-005`), and constant-time response floors (`AEG-ADV-006`).
 
 ---
@@ -93,7 +93,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
    - Define **Privacy Drift** formally: given a table state $D_W$ satisfying $\forall t \in D_W, c_{D_W}(t) \ge k$, an incremental transition $D_{W+1} = (D_W \setminus \Delta D^-) \cup \Delta D^+$ violates $k$-anonymity if $\exists t \in D_{W+1}$ such that $0 < c_{D_{W+1}}(t) < k$.
    - Distinguish between *Admission Drift* (caused by $\Delta D^+$) and *Retraction Erosion* (caused by $\Delta D^-$).
 2. **1.2 The Aggregation Barrier and Why Microdata Gating Requires Zero False Negatives**:
-   - Contrast aggregate reporting systems (e.g., Google Analytics 4 using HLL++ behind an aggregation barrier) with cleartext microdata tables in S3/GCS. Include the formal comparison table from [`M3_report.md`](file:///home/pavan/privacy_drift/M3_report.md#L130-L139).
+   - Contrast aggregate reporting systems (e.g., Google Analytics 4 using HLL++ behind an aggregation barrier) with cleartext microdata tables in S3/GCS. Include the formal comparison table from [`M3_report.md`](M3_report.md#L130-L139).
 3. **1.3 Limitations of Existing Approaches**:
    - Full table scans ($O(|D_W|)$ network I/O), static Mondrian re-partitioning, probabilistic sketches, copula bounds, and 1D zone maps.
 4. **1.4 Summary of Contributions**:
@@ -110,7 +110,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
    - Formal statement of **Invariant I1 (Admission Safety)**: $\forall t \in A \subseteq B: c_{\text{hist}}^W(t) + c_{\text{adm}}(t) \ge k$.
    - Formal statement of **Invariant I2 (Trie Lower-Bound Safety)**: $\forall t, \text{trie\_count}(t) \le c_{\text{hist}}^W(t)$ across all crash states.
    - Formal statement of **Invariant I3 (Bounded Erosion Detection)** and **Invariant I4 (Fail-Closed Quarantine/Spooling)**.
-   - Table of Preconditions `PC-1` through `PC-7` from [`REQUIREMENTS_SPECIFICATION_v3.md`](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md#L194-L203).
+   - Table of Preconditions `PC-1` through `PC-7` from [`REQUIREMENTS_SPECIFICATION_v3.md`](../REQUIREMENTS_SPECIFICATION_v3.md#L194-L203).
 3. **2.3 Threat Model and Adversary Capabilities**:
    - Protected assets and adversary taxonomy (`ADV-1` External Linker, `ADV-2` Cohort Stuffer / Sybil Provider, `ADV-3` Verdict/Timing Observer, `ADV-4` Storage Insider, `ADV-5` Bypass Writer, `FAIL-1` Upstream Scrubbing Failure).
    - Explicit statement of out-of-scope threats and known boundaries of syntactic $k$-anonymity.
@@ -122,18 +122,18 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
 
 1. **3.1 Failure of Cartesian 1D Column Statistics (MaxEnt Independence Assumption)**:
    - Formulate the 1D bounding hyper-rectangle volume $V = \prod R_i$ and joint NDV product $D_{\text{joint}} = \prod D_i$.
-   - Show why cross-column mutual information $I(q_i; q_j) > 0$ causes Cartesian estimation to overestimate active equivalence classes by up to $2,697\times$ on UCI Adult Census ([`REPORT_COMPLIANCE_EXPERIMENTS.md`](file:///home/pavan/privacy_drift/REPORT_COMPLIANCE_EXPERIMENTS.md#L29-L31)), resulting in a 100% false rejection rate on compliant batches.
+   - Show why cross-column mutual information $I(q_i; q_j) > 0$ causes Cartesian estimation to overestimate active equivalence classes by up to $2,697\times$ on UCI Adult Census ([`REPORT_COMPLIANCE_EXPERIMENTS.md`](REPORT_COMPLIANCE_EXPERIMENTS.md#L29-L31)), resulting in a 100% false rejection rate on compliant batches.
 2. **3.2 Theorem 1: Inadmissibility of Sub-Linear Probabilistic Sketches**:
-   - Formal proof from [`M3_report.md`](file:///home/pavan/privacy_drift/M3_report.md#L522-L543) covering Bloom filters, Cuckoo filters, Count-Min sketches (one-sided overestimation error), and HLL++/Theta sketch intersection variance ($\text{Var}(\widehat{|A \cap B|}) \approx \frac{|A|+|B|}{m}$).
+   - Formal proof from [`M3_report.md`](M3_report.md#L522-L543) covering Bloom filters, Cuckoo filters, Count-Min sketches (one-sided overestimation error), and HLL++/Theta sketch intersection variance ($\text{Var}(\widehat{|A \cap B|}) \approx \frac{|A|+|B|}{m}$).
    - Prove the **Semantic Inversion Property**: a membership false positive ($FP_{\text{sketch}} > 0$) on historical presence maps directly to a compliance false negative ($FN_{\text{gate}} > 0$), admitting an uncovered singleton.
 3. **3.3 Theorem 2: Fréchet-Hoeffding Copula Lower-Bound Degeneracy**:
-   - Formal proof from [`M3_report.md`](file:///home/pavan/privacy_drift/M3_report.md#L545-L567) showing $\mathcal{L} = \max(0, 1 - \sum_{i=1}^d \delta_i) \equiv 0$ whenever cumulative marginal deficits $\sum (1 - P(A_i)) \ge 1$.
+   - Formal proof from [`M3_report.md`](M3_report.md#L545-L567) showing $\mathcal{L} = \max(0, 1 - \sum_{i=1}^d \delta_i) \equiv 0$ whenever cumulative marginal deficits $\sum (1 - P(A_i)) \ge 1$.
    - Demonstrate numerically on realistic demographic/clinical selectivities why $\mathcal{L} \equiv 0$ universally for $d \ge 2$.
 4. **3.4 Theorems 3 & 4: 1D Space-Filling Curves, Negative Space Soundness, and Dead-Space Inflation**:
    - Define the $B$-bit Morton (Z-order) bijective projection $Z: \Omega_B \to \{0, \dots, 2^{dB}-1\}$.
    - **Theorem 3 (Negative Space Soundness)**: Prove that if $Z(t) \notin \bigcup_{f \in \mathcal{F}} [Z_{\min}(f), Z_{\max}(f)]$, then $c_{\text{hist}}(t) \equiv 0$ deterministically.
    - **Theorem 4 (Morton Dead-Space Inflation)**: Prove that when two points in file $f$ differ in their most significant bit along any axis, the 1D interval span grows as $\Delta z \ge 2^{(B-1)d}$, causing occupied density $\rho = \frac{N}{|I|} = \mathcal{O}(2^{-Bd})$ to decay exponentially with dimension $d$.
-   - Define the **Cartesian Spoof Vulnerability** and verify it empirically (94%–100% slip rate when relying on unrefined spatial bounds without Stage 2 verification, [`REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md`](file:///home/pavan/privacy_drift/REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md#L77)).
+   - Define the **Cartesian Spoof Vulnerability** and verify it empirically (94%–100% slip rate when relying on unrefined spatial bounds without Stage 2 verification, [`REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md`](REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md#L77)).
 
 ---
 
@@ -146,7 +146,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
    - Explain the two-step Stage 1 query: (a) 1D Morton interval binary search to identify candidate file boxes overlapping $Z(\pi_{S_j}(t))$, followed by (b) exact Cartesian coordinate containment verification (`AEG-SPA-008`) to eliminate Z-order false box overlaps.
    - Explain the sentinel coordinate reservation protocol (resolving Bugs 3, 4, 5, and 6: underflow sentinel, overflow sentinel, null sentinel, and deterministic OOV handling without hash modulo).
 3. **4.3 Stage 2: Cardinality-Ordered Adaptive Prefix Trie (`SpatialTrie`)**:
-   - Present the design and rationale from **ADR 0001** ([`docs/adr/0001-stage2-structure.md`](file:///home/pavan/aegis/docs/adr/0001-stage2-structure.md)): why an adaptive prefix trie outperforms a flat packed-key hash map (`AHashMap<ClassKey, u32>`) on prefix compression, subspace marginal queries for erosion checks, and tail latency determinism (zero stop-the-world rehash pauses).
+   - Present the design and rationale from **ADR 0001** ([`docs/adr/0001-stage2-structure.md`](../docs/adr/0001-stage2-structure.md)): why an adaptive prefix trie outperforms a flat packed-key hash map (`AHashMap<ClassKey, u32>`) on prefix compression, subspace marginal queries for erosion checks, and tail latency determinism (zero stop-the-world rehash pauses).
    - **Cardinality Ordering Analysis**: Formulate the branching reduction achieved by ordering trie depths such that $\text{NDV}(q_{(1)}) \le \text{NDV}(q_{(2)}) \le \dots \le \text{NDV}(q_{(d)})$ (40%–55% node reduction).
    - **Dual-Representation Node Structure**: Detail `SmallNode` (inline contiguous array for node degree $\le 8$) vs. `LargeNode` (`AHashMap` for degree $> 8$).
    - **Formal Memory Capacity Model**: Present $M_{\text{total}} = M_{\text{trie}} + M_{\text{entity}} + M_{\text{dict}} + M_{\text{quarantine}} + M_{\text{stage1}}$.
@@ -158,7 +158,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
    - Formalize the 9-step decision pipeline (including Step G fixpoint recomputation when `ALL_OR_NOTHING` or row-level filters remove records from a batch).
    - Explain the small-batch direct traversal optimization ($|B| \le 100$) vs. batch-local aggregation ($|B| > 100$).
 2. **5.2 ADR 0003: Why In-Memory Coalescing Windows Are Unsafe**:
-   - Present the formal trade-off analysis from [`docs/adr/0003-coalescing-window-evaluation.md`](file:///home/pavan/aegis/docs/adr/0003-coalescing-window-evaluation.md): an in-memory temporal buffer introduces crash data loss, unbounded memory growth under micro-bursts, and an ACK-latency timing side-channel.
+   - Present the formal trade-off analysis from [`docs/adr/0003-coalescing-window-evaluation.md`](../docs/adr/0003-coalescing-window-evaluation.md): an in-memory temporal buffer introduces crash data loss, unbounded memory growth under micro-bursts, and an ACK-latency timing side-channel.
    - Show how synchronous evaluation + encrypted durable quarantine + background reconciliation achieves the same cohort-merging benefit with zero data-loss exposure and constant-time response bounds.
 3. **5.3 Watermark-Synchronized Optimistic Concurrency Control (OCC) and Crash Safety**:
    - Explain the **Phantom Compliance Hazard** under concurrent writers and how watermark CAS verification + up to 4 change-feed hydration retries ensure linearizability.
@@ -182,7 +182,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
    - Detail Delta Lake Change Data Feed (`_change_data`) watermark hydration and Hive partition pruning.
 3. **6.3 Embedded Analytical and Enterprise RDBMS Modes (DuckDB, Oracle Thin, Mode M4 C ABI, Mode M5 Shadow Monitor)**:
    - DuckDB native `pragma_storage_info` bounds extraction.
-   - Mode M4 C ABI (`libaegis.so`) for external database procedures (Oracle `extproc` spike, [`docs/m4-oracle-callout-spike.md`](file:///home/pavan/aegis/docs/m4-oracle-callout-spike.md)).
+   - Mode M4 C ABI (`libaegis.so`) for external database procedures (Oracle `extproc` spike, [`docs/m4-oracle-callout-spike.md`](../docs/m4-oracle-callout-spike.md)).
    - Mode M5 read-only shadow monitoring (`read_new_rows`) for operational OLTP tables where blocking writes is clinically or operationally prohibited.
 
 ---
@@ -200,7 +200,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
     - Subspace Z-bounds without Stage 2 Trie: 94.0%–100.0% compliance slip rate under Cartesian spoof injection.
     - Aegis Dual-Stage Spatial-Trie: **0.0% False Negatives, 0.0% False Positives, 100.0% ground-truth agreement, 0 bytes historical storage I/O**.
 - **RQ2: Baseline Index Construction and Cross-Dataset Throughput/Latency**:
-  - Present the 5-dataset benchmark table from [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L336-L360) (build times of $0.064\text{ s} - 0.117\text{ s}$, single-thread throughput up to $625,807\text{ rows/s}$, and p50/p99 latencies).
+  - Present the 5-dataset benchmark table from [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L336-L360) (build times of $0.064\text{ s} - 0.117\text{ s}$, single-thread throughput up to $625,807\text{ rows/s}$, and p50/p99 latencies).
   - Include the multi-million-row NYC TLC ($N = 2,964,624$) and UCI Diabetes ($N = 101,766$) end-to-end comparison against Full Table Scans (`M3_report.md` Section 6), plus projected latency over remote object storage (S3/GCS).
 - **RQ3: Multi-Threaded Scalability (1 to 16 Cores)**:
   - Present the scaling curves on `nyc_taxi` (617k rows/s at 1 thread $\to$ 1.23M at 2 threads $\to$ 2.45M at 4 threads $\to$ 4.10M at 8 threads $\to$ **5.78M rows/s at 16 threads**, $9.36\times$ speedup) and `synthetic_zipf` (up to **5.36M rows/s**). Analyze parallel efficiency (99.3% at 4 threads, memory-bandwidth saturation at 16 threads).
@@ -210,7 +210,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
 - **RQ5: Memory Footprint and Prefix Compression Efficiency**:
   - Report per-class memory consumption ($79.28\text{ bytes/class}$ in Rust vs. $270.76\text{ MB}$ in the earlier Python prototype—a $6\times$ physical memory reduction over CPython `dict` nodes, plus $3.30\times$ logical prefix sharing).
 - **RQ6: Extended 5,000,000-Row Soak Test, Crash Recovery, and Fault Injection**:
-  - Present the 50,000-batch progression table ([`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L428-L443)): 5,000,000 stream rows, 199 crash/restart cycles, 499 injected storage write faults.
+  - Present the 50,000-batch progression table ([`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md`](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L428-L443)): 5,000,000 stream rows, 199 crash/restart cycles, 499 injected storage write faults.
   - Highlight steady-state RSS plateau ($324.9\text{ MB} - 346.4\text{ MB}$, $6.25\%$ variance over the final 4M rows, proving zero heap leaks), 100% recovery of all 49,900 faulted rows via AES-256-GCM spool drain, and **100% bit-for-bit equivalence class parity** verified by cold-start `aegis verify-index`.
 - **RQ7: Production Microservice Stack and Adversary Mitigation Verification**:
   - Iceberg REST proxy commit interception (`HTTP 400` + synchronous staging file deletion), Mode M5 shadow monitoring, and adversarial scenario verification (`AEG-ADV-001..006`).
@@ -219,7 +219,7 @@ Target length: **24 to 30 pages** in standard double-column IEEE/ACM or Springer
 
 ### Section 8: Lessons Learned & Engineering Defect Chronicle (~1.5 pages)
 *Reviewers at top systems journals strongly value honest post-mortems of subtle bugs uncovered during formal verification and implementation.*
-- Summarize the most instructive subtle failure modes discovered and eliminated across the project's evolution (from [`M3_report.md` Appendix B](file:///home/pavan/privacy_drift/M3_report.md#L632-L722) and Phase 1/2 testing):
+- Summarize the most instructive subtle failure modes discovered and eliminated across the project's evolution (from [`M3_report.md` Appendix B](M3_report.md#L632-L722) and Phase 1/2 testing):
   1. *Coordinate Truncation Aliasing & Sentinel Collisions* (Bugs 3, 4, 5): How bit-interleaving out-of-bounds values without sentinel clamping caused modulo aliasing ($z \bmod 2^B$), mapping extreme outliers onto valid in-domain coordinates.
   2. *Read-Only Evaluation Mutating State* (Bug 8) and *Proxy File Unlink Ordering*: Why unlinking rejected staging Parquet files must precede TCP response flushing.
   3. *The Generalization Prerequisite on High-Cardinality Clinical Data* (Bug 11): Quantitative impact of Sweeney/HIPAA Domain Generalization Hierarchies on singleton ratio (reducing singletons from 99.5% to 23.3%).
@@ -245,18 +245,18 @@ Organize into four distinct, rigorously cited sub-streams:
 
 | Manuscript Element | Target Section | Exact Source in Workspace |
 | :--- | :---: | :--- |
-| **Table 1**: Aggregation Barrier Comparison (GA4 Sketching vs. Lakehouse Microdata Gate) | $\S 1.2$ | [`M3_report.md` (Lines 130–139)](file:///home/pavan/privacy_drift/M3_report.md#L130-L139) |
-| **Table 2**: Taxonomy of Existing Approaches & Failure Modes | $\S 1.3$ | [`REQUIREMENTS_SPECIFICATION_v3.md` (Lines 63–73)](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md#L63-L73) |
-| **Table 3**: Threat Model, Adversary Capabilities, and Preconditions `PC-1..PC-7` | $\S 2.2 - 2.3$ | [`docs/threat-model.md`](file:///home/pavan/aegis/docs/threat-model.md) & [`REQUIREMENTS_SPECIFICATION_v3.md` (Lines 194–203)](file:///home/pavan/privacy_drift/REQUIREMENTS_SPECIFICATION_v3.md#L194-L203) |
-| **Figure 1**: End-to-End Aegis Architecture & Normative Write Path (Steps A–I) | $\S 4.1 / \S 5.1$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 30–60, 173–220)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L30-L60) |
-| **Table 4**: ADR 0001 Algorithmic Comparison (`AHashMap` vs. `SpatialTrie`) | $\S 4.3$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 88–95)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L88-L95) |
-| **Figure 2**: ADR 0003 Threat Analysis (In-Memory Coalescing vs. Durable Quarantine Spooling) | $\S 5.2$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 143–159)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L143-L159) |
-| **Table 5**: Multi-Engine Storage Adapter Capabilities Matrix | $\S 6.2$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 228–234)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L228-L234) |
-| **Table 6**: Empirical Validation of Metadata Failure Modes (MaxEnt, Copula, Subspace-Only vs. Hybrid) | $\S 7.2$ (RQ1) | [`REPORT_MILESTONE_2_ZORDER_EVALUATION.md` (Lines 64–84)](file:///home/pavan/privacy_drift/REPORT_MILESTONE_2_ZORDER_EVALUATION.md#L64-L84) & [`REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md` (Lines 70–86)](file:///home/pavan/privacy_drift/REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md#L70-L86) |
-| **Table 7**: Cross-Dataset Performance & Hardware Jitter Comparison (2-vCPU vs. 16-vCPU EPYC) | $\S 7.3$ (RQ2) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 321–360)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L321-L360) |
-| **Table 8 & Figure 3**: Multi-Threaded Concurrency Scaling (1 to 16 Threads on NYC Taxi & Zipf) | $\S 7.4$ (RQ3) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 369–394)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L369-L394) |
-| **Table 9**: Batch Size Sensitivity Profile ($N=1$ to $N=10,000$) | $\S 7.5$ (RQ4) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 402–409)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L402-L409) |
-| **Table 10**: 5,000,000-Row Soak Telemetry, Crash Restarts, Fault Injection & Cold-Start Parity | $\S 7.7$ (RQ6) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 428–466)](file:///home/pavan/privacy_drift/AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L428-L466) |
+| **Table 1**: Aggregation Barrier Comparison (GA4 Sketching vs. Lakehouse Microdata Gate) | $\S 1.2$ | [`M3_report.md` (Lines 130–139)](M3_report.md#L130-L139) |
+| **Table 2**: Taxonomy of Existing Approaches & Failure Modes | $\S 1.3$ | [`REQUIREMENTS_SPECIFICATION_v3.md` (Lines 63–73)](../REQUIREMENTS_SPECIFICATION_v3.md#L63-L73) |
+| **Table 3**: Threat Model, Adversary Capabilities, and Preconditions `PC-1..PC-7` | $\S 2.2 - 2.3$ | [`docs/threat-model.md`](../docs/threat-model.md) & [`REQUIREMENTS_SPECIFICATION_v3.md` (Lines 194–203)](../REQUIREMENTS_SPECIFICATION_v3.md#L194-L203) |
+| **Figure 1**: End-to-End Aegis Architecture & Normative Write Path (Steps A–I) | $\S 4.1 / \S 5.1$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 30–60, 173–220)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L30-L60) |
+| **Table 4**: ADR 0001 Algorithmic Comparison (`AHashMap` vs. `SpatialTrie`) | $\S 4.3$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 88–95)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L88-L95) |
+| **Figure 2**: ADR 0003 Threat Analysis (In-Memory Coalescing vs. Durable Quarantine Spooling) | $\S 5.2$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 143–159)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L143-L159) |
+| **Table 5**: Multi-Engine Storage Adapter Capabilities Matrix | $\S 6.2$ | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 228–234)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L228-L234) |
+| **Table 6**: Empirical Validation of Metadata Failure Modes (MaxEnt, Copula, Subspace-Only vs. Hybrid) | $\S 7.2$ (RQ1) | [`REPORT_MILESTONE_2_ZORDER_EVALUATION.md` (Lines 64–84)](REPORT_MILESTONE_2_ZORDER_EVALUATION.md#L64-L84) & [`REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md` (Lines 70–86)](REPORT_MILESTONE_3_SPATIAL_TRIE_EVALUATION.md#L70-L86) |
+| **Table 7**: Cross-Dataset Performance & Hardware Jitter Comparison (2-vCPU vs. 16-vCPU EPYC) | $\S 7.3$ (RQ2) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 321–360)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L321-L360) |
+| **Table 8 & Figure 3**: Multi-Threaded Concurrency Scaling (1 to 16 Threads on NYC Taxi & Zipf) | $\S 7.4$ (RQ3) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 369–394)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L369-L394) |
+| **Table 9**: Batch Size Sensitivity Profile ($N=1$ to $N=10,000$) | $\S 7.5$ (RQ4) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 402–409)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L402-L409) |
+| **Table 10**: 5,000,000-Row Soak Telemetry, Crash Restarts, Fault Injection & Cold-Start Parity | $\S 7.7$ (RQ6) | [`AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md` (Lines 428–466)](AEGIS_ARCHITECTURAL_DECISIONS_AND_EVALUATION_REPORT.md#L428-L466) |
 
 ---
 

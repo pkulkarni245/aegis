@@ -4,7 +4,10 @@ Full updater for build_full_visual_demo.py that injects the expanded Module 3
 (Bloom, HLL++, GA4 comparison) and expanded Module 4 (Copulas & Sklar's theorem).
 """
 
-with open("/home/pavan/privacy_drift/demo/build_full_visual_demo.py", "r", encoding="utf-8") as f:
+from pathlib import Path
+
+DEMO_SCRIPT = Path(__file__).resolve().parent / "build_full_visual_demo.py"
+with open(DEMO_SCRIPT, "r", encoding="utf-8") as f:
     text = f.read()
 
 # Marker locations
@@ -641,7 +644,7 @@ new_m3_js = r'''  // ===========================================================
 
 text_final = text_updated[:js_m3_start] + new_m3_js + text_updated[js_m4_start:]
 
-with open("/home/pavan/privacy_drift/demo/build_full_visual_demo.py", "w", encoding="utf-8") as f:
+with open(DEMO_SCRIPT, "w", encoding="utf-8") as f:
     f.write(text_final)
 
 print("Updated build_full_visual_demo.py successfully!")

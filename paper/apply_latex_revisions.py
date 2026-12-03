@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Apply comprehensive deep revisions to paper/main.tex."""
 
+from pathlib import Path
+
 def replace_block(text, start_marker, end_marker, new_block, include_end=False):
     start = text.find(start_marker)
     if start == -1:
@@ -16,7 +18,7 @@ def replace_block(text, start_marker, end_marker, new_block, include_end=False):
     return text[:start] + new_block + text[end:]
 
 def main():
-    path = "/home/pavan/privacy_drift/paper/main.tex"
+    path = Path(__file__).resolve().parent / "main.tex"
     with open(path, "r", encoding="utf-8") as f:
         content = f.read()
 

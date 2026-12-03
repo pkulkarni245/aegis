@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
 Generator for the Privacy Drift Gating Reveal.js presentation.
-Generates a complete, self-contained interactive HTML presentation in /home/pavan/privacy_drift/demo/presentation.html.
+Generates a complete, self-contained interactive HTML presentation in demo/presentation.html.
 """
 
 import os
+from pathlib import Path
 
-OUTPUT_PATH = "/home/pavan/privacy_drift/demo/presentation.html"
+OUTPUT_PATH = str(Path(__file__).resolve().parent / "presentation.html")
 
 def generate_presentation():
     html_content = r'''<!DOCTYPE html>

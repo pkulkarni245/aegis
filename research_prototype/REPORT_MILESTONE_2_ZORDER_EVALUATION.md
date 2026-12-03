@@ -112,11 +112,11 @@ Using the native Rust `deltalake` library, we verified that:
 
 | Component | Source File | Test Verification | Status |
 | :--- | :--- | :--- | :---: |
-| **Core Z-Order Engine** | [`app/zorder_privacy_engine.py`](file:///home/pavan/privacy_drift/app/zorder_privacy_engine.py) | `tests/test_zorder_privacy_engine.py` (5 passed) | **VERIFIED** |
-| **Table Adapters (Delta & Iceberg)** | [`app/table_adapters.py`](file:///home/pavan/privacy_drift/app/table_adapters.py) | `tests/test_table_adapters.py` (2 passed) | **VERIFIED** |
+| **Core Z-Order Engine** | [`app/zorder_privacy_engine.py`](app/zorder_privacy_engine.py) | `tests/test_zorder_privacy_engine.py` (5 passed) | **VERIFIED** |
+| **Table Adapters (Delta & Iceberg)** | [`app/table_adapters.py`](app/table_adapters.py) | `tests/test_table_adapters.py` (2 passed) | **VERIFIED** |
 | **Regression Suite** | Existing Catalog Interceptor & Parsers | `tests/test_advanced_compliance.py` (14 passed) | **VERIFIED** |
-| **Dataset Factory** | [`scripts/datasets/dataset_factory.py`](file:///home/pavan/privacy_drift/scripts/datasets/dataset_factory.py) | Verified across 3 datasets | **VERIFIED** |
-| **Benchmark Suite** | [`scripts/benchmark_cross_dataset.py`](file:///home/pavan/privacy_drift/scripts/benchmark_cross_dataset.py) | Output in `benchmark_results_milestone2.json` | **VERIFIED** |
-| **Unix Orchestrator** | [`run_milestone2_evaluation.sh`](file:///home/pavan/privacy_drift/run_milestone2_evaluation.sh) | Executable bash pipeline | **VERIFIED** |
-| **Mathematical Proofs** | [`MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md`](file:///home/pavan/privacy_drift/MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md) | Formulated with Theorems 1 & 2 | **VERIFIED** |
-| **Reference Report** | [`REPORT.md`](file:///home/pavan/privacy_drift/REPORT.md) | Checksum: `b32cb5dd94b8774c07780ba166863b27` | **UNTOUCHED** |
+| **Dataset Factory** | [`scripts/datasets/dataset_factory.py`](scripts/datasets/dataset_factory.py) | Verified across 3 datasets | **VERIFIED** |
+| **Benchmark Suite** | [`scripts/benchmark_cross_dataset.py`](scripts/benchmark_cross_dataset.py) | Output in `benchmark_results_milestone2.json` | **VERIFIED** |
+| **Unix Orchestrator** | [`run_milestone2_evaluation.sh`](run_milestone2_evaluation.sh) | Executable bash pipeline | **VERIFIED** |
+| **Mathematical Proofs** | [`MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md`](MATHEMATICAL_FOUNDATIONS_ZORDER_BOUNDS.md) | Formulated with Theorems 1 & 2 | **VERIFIED** |
+| **Reference Report** | [`REPORT.md`](REPORT.md) | Checksum: `b32cb5dd94b8774c07780ba166863b27` | **UNTOUCHED** |

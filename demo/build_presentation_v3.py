@@ -3,7 +3,7 @@
 build_presentation_v3.py
 ========================
 Generates the state-aware interactive visual demonstration application in:
-/home/pavan/privacy_drift/demo/presentation.html
+demo/presentation.html
 
 Fixes applied:
 1. Removed all literal "\n" strings in the HTML markup.
@@ -16,11 +16,13 @@ Fixes applied:
 
 import os
 import re
+from pathlib import Path
 
-OUTPUT_FILE = "/home/pavan/privacy_drift/demo/presentation.html"
+DEMO_DIR = Path(__file__).resolve().parent
+OUTPUT_FILE = str(DEMO_DIR / "presentation.html")
 
 # We read the current build_full_visual_demo.py to get the base structure and styling
-with open("/home/pavan/privacy_drift/demo/build_full_visual_demo.py", "r", encoding="utf-8") as f:
+with open(DEMO_DIR / "build_full_visual_demo.py", "r", encoding="utf-8") as f:
     code = f.read()
 
 # Clean up any literal '\n' that was erroneously baked into strings

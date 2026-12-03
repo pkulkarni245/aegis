@@ -23,8 +23,9 @@ from adult_census_downloader import download_or_generate_adult_census
 # Environment configurations
 INTERCEPTOR_CATALOG_URI = os.getenv("INTERCEPTOR_CATALOG_URI", "http://catalog-interceptor:8181/v1")
 S3_ENDPOINT = os.getenv("AWS_S3_ENDPOINT", "http://minio:9000")
-S3_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY_ID", "admin")
-S3_SECRET_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "password123")
+# Local dev credentials must be provided via environment variables (no hardcoded defaults)
+S3_ACCESS_KEY = os.getenv("AWS_ACCESS_KEY_ID", "")
+S3_SECRET_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
 S3_WAREHOUSE = os.getenv("S3_WAREHOUSE", "s3://warehouse/")
 CATALOG_NAME = "demo"
 NAMESPACE = "default"

@@ -275,7 +275,7 @@ $$k_{exact\_avg} = \frac{N}{M_{exact}}$$
 
 ## 4. Real-World Empirical Validation on 32,561 Adult Census Records
 
-We ran live empirical benchmarks against the official **32,561 rows** of the UCI Adult Census database using [`scripts/run_advanced_compliance_experiments.py`](file:///home/pavan/privacy_drift/scripts/run_advanced_compliance_experiments.py).
+We ran live empirical benchmarks against the official **32,561 rows** of the UCI Adult Census database using [`scripts/run_advanced_compliance_experiments.py`](scripts/run_advanced_compliance_experiments.py).
 
 ### 4.1 Complete 6-Workload Empirical Results Ledger
 
@@ -341,7 +341,7 @@ Soundness Check: True
 ## 5. Actual Terminal Outputs, Logs, and REST API Payloads
 
 ### 5.1 Verbatim Terminal Output from Experiment Runner
-Here is the actual terminal output from executing [`scripts/run_advanced_compliance_experiments.py`](file:///home/pavan/privacy_drift/scripts/run_advanced_compliance_experiments.py):
+Here is the actual terminal output from executing [`scripts/run_advanced_compliance_experiments.py`](scripts/run_advanced_compliance_experiments.py):
 
 ```text
 $ python3 scripts/run_advanced_compliance_experiments.py
@@ -502,11 +502,11 @@ Reason: Privacy Drift Violation: Estimated k-anonymity drops below threshold. (E
 ## 6. Codebase Architecture & Implemented Modules
 
 ### 6.1 Advanced Algorithmic Engine (`app/advanced_drift_algorithm.py`)
-- **Symbol Link:** [`AdvancedComplianceEvaluator`](file:///home/pavan/privacy_drift/app/advanced_drift_algorithm.py#L110-L200)
+- **Symbol Link:** [`AdvancedComplianceEvaluator`](app/advanced_drift_algorithm.py#L110-L200)
 - **Features:** Implements Fréchet-Hoeffding copula lower bounds, 64-bit tuple hash sketches, and multi-tier hybrid envelope generation.
 
 ### 6.2 Enhanced Puffin Parser & Writer (`app/puffin_parser.py`)
-- **Symbol Links:** [`PuffinParser.parse_puffin_full`](file:///home/pavan/privacy_drift/app/puffin_parser.py#L67-L115), [`PuffinWriter.build_puffin_file`](file:///home/pavan/privacy_drift/app/puffin_parser.py#L118-L185)
+- **Symbol Links:** [`PuffinParser.parse_puffin_full`](app/puffin_parser.py#L67-L115), [`PuffinWriter.build_puffin_file`](app/puffin_parser.py#L118-L185)
 - **Features:** Implements binary deserialization of `apache-datasketches-theta-composite` blobs and compact Theta sketch extraction in under $0.2\text{ ms}$.
 
 ### 6.3 Test Suite Status (20 Passing Tests)

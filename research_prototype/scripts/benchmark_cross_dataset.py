@@ -14,6 +14,7 @@ Measures:
 """
 
 import os
+from pathlib import Path
 import time
 import json
 import tempfile
@@ -235,7 +236,7 @@ def main():
     qi_finance = ["trans_type", "amount", "old_balance_orig", "device_type", "step_hour"]
     rep_finance = run_benchmark_for_dataset("Financial_PowerLaw_Transactions", t_finance, qi_finance, k_threshold=5)
 
-    summary_file = "/home/pavan/privacy_drift/benchmark_results_milestone2.json"
+    summary_file = Path(__file__).resolve().parents[1] / "benchmark_results_milestone2.json"
     results = {
         "benchmark_timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "evaluations": [rep_adult, rep_clinic, rep_finance]

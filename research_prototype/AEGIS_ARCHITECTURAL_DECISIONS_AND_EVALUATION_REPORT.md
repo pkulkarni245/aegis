@@ -69,7 +69,7 @@ flowchart TD
 
 ## 2. ADR 0001: Stage 2 Prefix Trie vs. Packed-Key Hash Map
 
-- **Decision Record Reference**: [`docs/adr/0001-stage2-structure.md`](file:///home/pavan/aegis/docs/adr/0001-stage2-structure.md)
+- **Decision Record Reference**: [`docs/adr/0001-stage2-structure.md`](../docs/adr/0001-stage2-structure.md)
 - **Specification ID**: `AEG-IDX-005`
 - **Status**: Accepted and Implemented in Rust (`crates/aegis-core/src/trie.rs`).
 
@@ -110,7 +110,7 @@ Empirical measurements on datacenter server hardware confirmed an average footpr
 
 ## 3. Stage 1 Spatial Void Gate (Morton Space-Filling Curves)
 
-- **Source Code**: [`crates/aegis-core/src/stage1.rs`](file:///home/pavan/aegis/crates/aegis-core/src/stage1.rs)
+- **Source Code**: [`crates/aegis-core/src/stage1.rs`](../crates/aegis-core/src/stage1.rs)
 - **Specification ID**: `AEG-SPA-001` through `AEG-SPA-008`
 
 ### Mathematical Foundation
@@ -131,7 +131,7 @@ To satisfy `AEG-PERF-005` (0 bytes read from historical Parquet/storage files), 
 
 ## 4. ADR 0003: In-Memory Coalescing Window vs. Durable Spooling
 
-- **Decision Record Reference**: [`docs/adr/0003-coalescing-window-evaluation.md`](file:///home/pavan/aegis/docs/adr/0003-coalescing-window-evaluation.md)
+- **Decision Record Reference**: [`docs/adr/0003-coalescing-window-evaluation.md`](../docs/adr/0003-coalescing-window-evaluation.md)
 - **Specification ID**: `AEG-CON-007`
 - **Status**: Accepted and Implemented.
 
@@ -227,14 +227,14 @@ The normative admission pipeline executes Steps A through I sequentially:
 
 | Storage Adapter | Module | ACID Support | Change Feed | Stage 1 Bounds | Partition Pruning | Quarantine Layouts |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| **DuckDB** | [`aegis.adapters.duckdb`](file:///home/pavan/aegis/python/aegis/adapters/duckdb.py) | Yes | Yes | Yes (`pragma_storage_info`) | Yes | `AUGMENTED`, `SEPARATE_SCHEMA` |
-| **Delta Lake** | [`aegis.adapters.delta`](file:///home/pavan/aegis/python/aegis/adapters/delta.py) | Yes | Yes (CDF) | Yes | Yes (Hive) | `AUGMENTED`, `SEPARATE_SCHEMA` |
-| **Oracle** | [`aegis.adapters.oracle`](file:///home/pavan/aegis/python/aegis/adapters/oracle.py) | Yes | No | No | No | `AUGMENTED` |
-| **In-Memory** | [`aegis.adapters.memory`](file:///home/pavan/aegis/python/aegis/adapters/memory.py) | Yes | Yes | No | No | `AUGMENTED`, `JSON_BLOB` |
+| **DuckDB** | [`aegis.adapters.duckdb`](../python/aegis/adapters/duckdb.py) | Yes | Yes | Yes (`pragma_storage_info`) | Yes | `AUGMENTED`, `SEPARATE_SCHEMA` |
+| **Delta Lake** | [`aegis.adapters.delta`](../python/aegis/adapters/delta.py) | Yes | Yes (CDF) | Yes | Yes (Hive) | `AUGMENTED`, `SEPARATE_SCHEMA` |
+| **Oracle** | [`aegis.adapters.oracle`](../python/aegis/adapters/oracle.py) | Yes | No | No | No | `AUGMENTED` |
+| **In-Memory** | [`aegis.adapters.memory`](../python/aegis/adapters/memory.py) | Yes | Yes | No | No | `AUGMENTED`, `JSON_BLOB` |
 
 ### Mode M4 C ABI Architecture Spike
-- **Spike Document**: [`docs/m4-oracle-callout-spike.md`](file:///home/pavan/aegis/docs/m4-oracle-callout-spike.md)
-- **C ABI Library**: [`crates/aegis-c`](file:///home/pavan/aegis/crates/aegis-c), [`include/aegis.h`](file:///home/pavan/aegis/include/aegis.h)
+- **Spike Document**: [`docs/m4-oracle-callout-spike.md`](../docs/m4-oracle-callout-spike.md)
+- **C ABI Library**: [`crates/aegis-c`](../crates/aegis-c), [`include/aegis.h`](../include/aegis.h)
 - **Shared Libraries**: `target/release/libaegis.so`, `target/release/libaegis.a`
 
 The C ABI provides an unmanaged, low-latency FFI layer allowing external database engines (such as Oracle PL/SQL via `extproc` or PostgreSQL C callouts) to query Aegis directly. Arrow arrays and serialized policy JSON are passed across the boundary with deterministic error codes:
@@ -251,7 +251,7 @@ aegis_status_t aegis_gate_evaluate(
 ```
 
 ### Iceberg REST Catalog Proxy Gateway
-- **Source Code**: [`python/aegis/proxy/server.py`](file:///home/pavan/aegis/python/aegis/proxy/server.py)
+- **Source Code**: [`python/aegis/proxy/server.py`](../python/aegis/proxy/server.py)
 - **CLI Command**: `aegis proxy serve`
 - **Specification ID**: `AEG-ADP-021`, `AEG-ADP-022`, `AEG-ADV-006`
 
@@ -295,7 +295,7 @@ The proxy sits inline between Apache Iceberg clients (such as Apache Spark, Trin
 
 Benchmarking and validation were conducted across two distinct system environments to evaluate scaling, hypervisor interference, and memory stability:
 
-| System Attribute | Cloud Development Host (Baseline) | Dedicated Datacenter Server Host (`trialvm`) |
+| System Attribute | Cloud Development Host (Baseline) | Dedicated Datacenter Server Host (`16-vcpu-gcp-vm`) |
 | :--- | :--- | :--- |
 | **Compute Profile** | Virtualized container (shared cloud vCPUs) | Google Cloud Compute Engine instance |
 | **Processor Model** | Intel Xeon @ 2.20 GHz | AMD EPYC 7B13 (Zen 3 Architecture) |
@@ -414,7 +414,7 @@ On the 2-vCPU virtualized cloud host, the p99 latency for a 1,000-row batch was 
 
 ## 13. Extended 5,000,000-Row Soak & Stability Evaluation
 
-To validate long-run memory stability, crash resilience, and index reconciliation, an extended 50,000-iteration soak test was executed on `trialvm`:
+To validate long-run memory stability, crash resilience, and index reconciliation, an extended 50,000-iteration soak test was executed on `16-vcpu-gcp-vm`:
 
 ### Workload Parameters
 - **Database Engine**: Persistent disk-backed DuckDB (`soak.duckdb`)
@@ -484,7 +484,7 @@ flowchart LR
 ```
 
 ### End-to-End Microservice Verification Results
-The test suite [`tests/test_production_services.py`](file:///home/pavan/aegis/tests/test_production_services.py) and demonstration [`examples/production_services_demo.py`](file:///home/pavan/aegis/examples/production_services_demo.py) validated:
+The test suite [`tests/test_production_services.py`](../tests/test_production_services.py) and demonstration [`examples/production_services_demo.py`](../examples/production_services_demo.py) validated:
 1. **Iceberg Catalog Proxy Gateway**:
    - Intercepted sub-$k$ commits ($N=2, k=3$).
    - Returned **HTTP 400 Bad Request** with structured `PrivacyPolicyViolationException`.
@@ -502,20 +502,20 @@ The test suite [`tests/test_production_services.py`](file:///home/pavan/aegis/te
 
 | Requirement ID | Description | Primary Implementation File | Verification Method | Status |
 | :--- | :--- | :--- | :--- | :---: |
-| **`AEG-IDX-001..005`** | Stage 2 Prefix Trie & Memory Accounting | [`crates/aegis-core/src/trie.rs`](file:///home/pavan/aegis/crates/aegis-core/src/trie.rs) | Rust Criterion bench & proptests | **PASSED** |
-| **`AEG-SPA-001..008`** | Stage 1 Spatial Void Gate & Morton Bounds | [`crates/aegis-core/src/stage1.rs`](file:///home/pavan/aegis/crates/aegis-core/src/stage1.rs) | Proptest & scenario S15 | **PASSED** |
-| **`AEG-CON-001..007`** | Concurrency Protocol & Coalescing ADR | [`python/aegis/gate.py`](file:///home/pavan/aegis/python/aegis/gate.py) | 16-thread stress & ADR 0003 | **PASSED** |
-| **`AEG-ADP-001..010`** | DuckDB & Memory Storage Adapters | [`python/aegis/adapters/duckdb.py`](file:///home/pavan/aegis/python/aegis/adapters/duckdb.py) | 5M-row soak & adapter suite | **PASSED** |
-| **`AEG-ADP-011..020`** | Delta Lake Adapter & Change Hydrator | [`python/aegis/adapters/delta.py`](file:///home/pavan/aegis/python/aegis/adapters/delta.py) | Scenarios S18–S19 | **PASSED** |
-| **`AEG-ADP-021..022`** | Iceberg REST Catalog Proxy Gateway | [`python/aegis/proxy/server.py`](file:///home/pavan/aegis/python/aegis/proxy/server.py) | Scenario S20 & demo | **PASSED** |
-| **`AEG-ADP-023..030`** | Oracle Thin Adapter & Mode M5 Monitor | [`python/aegis/adapters/oracle.py`](file:///home/pavan/aegis/python/aegis/adapters/oracle.py) | Scenario S21 & M5 report | **PASSED** |
-| **`AEG-DEL-001..004`** | Retractions & Class Erosion Monitoring | [`python/aegis/erosion.py`](file:///home/pavan/aegis/python/aegis/erosion.py) | Scenario S22 & metrics | **PASSED** |
-| **`AEG-VER-001..004`** | Cryptographic Ledger & Index Verification | [`python/aegis/verifier.py`](file:///home/pavan/aegis/python/aegis/verifier.py) | `aegis verify-index` | **PASSED** |
-| **`AEG-ADV-001..006`** | Advanced Adversary Protections | [`python/aegis/gate.py`](file:///home/pavan/aegis/python/aegis/gate.py) | `tests/test_phase2_features.py` | **PASSED** |
-| **`AEG-MOD-001..004`** | Mode M4 C ABI Native Shared Library | [`crates/aegis-c/src/lib.rs`](file:///home/pavan/aegis/crates/aegis-c/src/lib.rs) | C harness `test_c_abi.c` | **PASSED** |
-| **`AEG-DIS-001..003`** | Distributed PySpark Merge Helper | [`python/aegis/distributed/spark.py`](file:///home/pavan/aegis/python/aegis/distributed/spark.py) | Spark unit test suite | **PASSED** |
-| **`AEG-SOAK-001`** | Long-Run Stability & Memory RSS Bound | [`benchmarks/soak_test.py`](file:///home/pavan/aegis/benchmarks/soak_test.py) | 50,000-iter server soak | **PASSED** |
-| **`AEG-PERF-001..005`**| Throughput, Latency, & Build Time Targets | [`benchmarks/run_protocol.py`](file:///home/pavan/aegis/benchmarks/run_protocol.py) | Server benchmark protocol | **PASSED** |
+| **`AEG-IDX-001..005`** | Stage 2 Prefix Trie & Memory Accounting | [`crates/aegis-core/src/trie.rs`](../crates/aegis-core/src/trie.rs) | Rust Criterion bench & proptests | **PASSED** |
+| **`AEG-SPA-001..008`** | Stage 1 Spatial Void Gate & Morton Bounds | [`crates/aegis-core/src/stage1.rs`](../crates/aegis-core/src/stage1.rs) | Proptest & scenario S15 | **PASSED** |
+| **`AEG-CON-001..007`** | Concurrency Protocol & Coalescing ADR | [`python/aegis/gate.py`](../python/aegis/gate.py) | 16-thread stress & ADR 0003 | **PASSED** |
+| **`AEG-ADP-001..010`** | DuckDB & Memory Storage Adapters | [`python/aegis/adapters/duckdb.py`](../python/aegis/adapters/duckdb.py) | 5M-row soak & adapter suite | **PASSED** |
+| **`AEG-ADP-011..020`** | Delta Lake Adapter & Change Hydrator | [`python/aegis/adapters/delta.py`](../python/aegis/adapters/delta.py) | Scenarios S18–S19 | **PASSED** |
+| **`AEG-ADP-021..022`** | Iceberg REST Catalog Proxy Gateway | [`python/aegis/proxy/server.py`](../python/aegis/proxy/server.py) | Scenario S20 & demo | **PASSED** |
+| **`AEG-ADP-023..030`** | Oracle Thin Adapter & Mode M5 Monitor | [`python/aegis/adapters/oracle.py`](../python/aegis/adapters/oracle.py) | Scenario S21 & M5 report | **PASSED** |
+| **`AEG-DEL-001..004`** | Retractions & Class Erosion Monitoring | [`python/aegis/erosion.py`](../python/aegis/erosion.py) | Scenario S22 & metrics | **PASSED** |
+| **`AEG-VER-001..004`** | Cryptographic Ledger & Index Verification | [`python/aegis/verifier.py`](../python/aegis/verifier.py) | `aegis verify-index` | **PASSED** |
+| **`AEG-ADV-001..006`** | Advanced Adversary Protections | [`python/aegis/gate.py`](../python/aegis/gate.py) | `tests/test_phase2_features.py` | **PASSED** |
+| **`AEG-MOD-001..004`** | Mode M4 C ABI Native Shared Library | [`crates/aegis-c/src/lib.rs`](../crates/aegis-c/src/lib.rs) | C harness `test_c_abi.c` | **PASSED** |
+| **`AEG-DIS-001..003`** | Distributed PySpark Merge Helper | [`python/aegis/distributed/spark.py`](../python/aegis/distributed/spark.py) | Spark unit test suite | **PASSED** |
+| **`AEG-SOAK-001`** | Long-Run Stability & Memory RSS Bound | [`benchmarks/soak_test.py`](../benchmarks/soak_test.py) | 50,000-iter server soak | **PASSED** |
+| **`AEG-PERF-001..005`**| Throughput, Latency, & Build Time Targets | [`benchmarks/run_protocol.py`](../benchmarks/run_protocol.py) | Server benchmark protocol | **PASSED** |
 
 ---
 

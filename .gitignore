@@ -25,5 +25,8 @@ benchmarks/reports/*
 !benchmarks/reports/benchmark_latest.json
 !benchmarks/reports/benchmark_server_fresh.json
 !benchmarks/reports/soak_test_server.json
-!benchmarks/reports/soak_test_server.log
 benchmarks/data/
+
+# Logs and debug outputs
+*.log
+*_debug.html

@@ -5,6 +5,7 @@ Both Full Table Scan and Hybrid Spatial-Trie audit the same candidate stream
 against the same historical data, then compare verdicts row-by-row.
 """
 import os, sys
+from pathlib import Path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 import time, json, random, tempfile
 from collections import Counter
@@ -269,7 +270,7 @@ def run():
         }
     }
 
-    out = "/home/pavan/privacy_drift/benchmark_full_scale_results.json"
+    out = Path(__file__).resolve().parents[1] / "benchmark_full_scale_results.json"
     with open(out, "w") as f:
         json.dump(results, f, indent=2)
     print(f"\nResults saved to {out}")

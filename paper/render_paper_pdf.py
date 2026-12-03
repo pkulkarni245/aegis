@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Converts /home/pavan/privacy_drift/AEGIS_RESEARCH_PAPER.md into a publication-formatted
+Converts paper/AEGIS_RESEARCH_PAPER.md into a publication-formatted
 academic HTML and renders a printable PDF via headless Chrome.
 """
 
@@ -12,10 +12,14 @@ import shutil
 import subprocess
 from pathlib import Path
 
-MD_PATH = Path("/home/pavan/privacy_drift/paper/AEGIS_RESEARCH_PAPER.md")
-HTML_PATH = Path("/home/pavan/privacy_drift/paper/AEGIS_RESEARCH_PAPER.html")
-PDF_PATH = Path("/home/pavan/privacy_drift/paper/AEGIS_RESEARCH_PAPER.pdf")
-ROOT_PDF = Path("/home/pavan/privacy_drift/AEGIS_RESEARCH_PAPER.pdf")
+PAPER_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PAPER_DIR.parent
+GITHUB_REPO_URL = "https://github.com/pkulkarni245/aegis"
+
+MD_PATH = PAPER_DIR / "AEGIS_RESEARCH_PAPER.md"
+HTML_PATH = PAPER_DIR / "AEGIS_RESEARCH_PAPER.html"
+PDF_PATH = PAPER_DIR / "AEGIS_RESEARCH_PAPER.pdf"
+ROOT_PDF = REPO_ROOT / "AEGIS_RESEARCH_PAPER.pdf"
 
 
 def format_inline(text: str) -> str:
@@ -44,8 +48,6 @@ def format_inline(text: str) -> str:
         url = m.group(2)
         if url.startswith("paper/figures/"):
             url = url.replace("paper/figures/", "figures/")
-        elif url.startswith("file:///home/pavan/privacy_drift/paper/figures/"):
-            url = url.replace("file:///home/pavan/privacy_drift/paper/figures/", "figures/")
         return f'<div class="figure-box"><img src="{url}" alt="{alt}"/></div>'
 
     text = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", replace_img, text)
@@ -54,6 +56,12 @@ def format_inline(text: str) -> str:
     def replace_link(m: re.Match) -> str:
         label = m.group(1)
         url = m.group(2)
+        if not re.match(r"^(?:https?://|mailto:|#)", url):
+            clean = url.lstrip("./")
+            if clean.endswith("/"):
+                url = f"{GITHUB_REPO_URL}/tree/main/paper/{clean.rstrip('/')}"
+            else:
+                url = f"{GITHUB_REPO_URL}/blob/main/paper/{clean}"
         return f'<a href="{url}">{label}</a>'
 
     text = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", replace_link, text)
