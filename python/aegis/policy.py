@@ -12,13 +12,17 @@ import yaml
 from aegis import _core
 from aegis.exceptions import PolicyValidationError
 
+_BUNDLED_SCHEMA_PATH = Path(__file__).resolve().parent / "schemas" / "aegis-policy.schema.json"
 _SCHEMA_PATH = (
-    Path(__file__).resolve().parent.parent.parent / "schemas" / "aegis-policy.schema.json"
+    _BUNDLED_SCHEMA_PATH
+    if _BUNDLED_SCHEMA_PATH.exists()
+    else Path(__file__).resolve().parent.parent.parent / "schemas" / "aegis-policy.schema.json"
 )
 
 
 def _load_schema() -> dict[str, Any]:
-    with open(_SCHEMA_PATH, "r", encoding="utf-8") as f:
+    path = _BUNDLED_SCHEMA_PATH if _BUNDLED_SCHEMA_PATH.exists() else _SCHEMA_PATH
+    with open(path, "r", encoding="utf-8") as f:
         return json.load(f)  # type: ignore[no-any-return]
 
 
