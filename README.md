@@ -20,9 +20,17 @@ Detailed technical architecture is documented in [docs/architecture.md](docs/arc
 
 ## Quick Start
 
-### 1. Build and Install
+### 1. Install from PyPI or Build from Source
 
-Prerequisites: Rust 1.75+ and Python 3.11+.
+```bash
+# Install prebuilt wheel from PyPI (imports as `import aegis`, CLI is `aegis`)
+pip install aegis-gate
+
+# Optional extras: Cloud KMS envelope providers & native Apache Iceberg
+pip install "aegis-gate[aws,gcp,iceberg]"
+```
+
+Or build from source (requires Rust 1.75+ and Python 3.10+):
 
 ```bash
 # Clone and enter repository
@@ -193,6 +201,16 @@ To run the automated end-to-end services demonstration:
 ```bash
 python examples/production_services_demo.py
 ```
+
+---
+
+## Enterprise Control Plane (`Aegis Steward`)
+
+For organizations operating multiple downstream SQL, dbt, BI, and ML consumers over Aegis-protected tables, **[Aegis Steward](https://github.com/pkulkarni245/aegis-steward)** provides an optional zero-PII governance and policy-tuning add-on:
+- **Zero-Write Day-1 Exposure Audits** (`steward-runner day1-scan`, Apache-2.0) across DuckDB, Parquet, Delta Lake, and Apache Iceberg.
+- **Automated Utility Contract Lineage** (`sqlglot` multi-dialect SQL/dbt AST extraction, ML model cards, and span-verified clinical/IRB protocols).
+- **Pareto Policy Tuning Studio** simulating zero-I/O trie coarsening and `_aegis_raw_vault` boundary shifts against attested downstream SLAs.
+- **Zero-Custody Dual-Signature Approvals & Compliance Bundles** (Ed25519 quorum, SHADOW canaries, epoch cutovers, and signed PDF/ZIP HIPAA §164.514(b) & GDPR Art. 35 Evidence Packs).
 
 ---
 
