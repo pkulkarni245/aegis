@@ -84,8 +84,14 @@ policy = Policy.load(
             {"column": "age", "type": "integer"},
             {"column": "zipcode", "type": "string"},
         ],
-        "stage1": {"enabled": True, "cliques": [["age"]]},
         "sensitive_columns": ["diagnosis"],
+        "operational_columns": [],
+        "stage1": {"enabled": True, "cliques": [["age"]]},
+        "event_attestation": {
+            "attested_by": "ingestion_lead",
+            "attested_at": "2026-10-15T00:00:00Z",
+            "reason": "Quick-start example",
+        },
     }
 )
 
@@ -96,20 +102,32 @@ adapter.prepare()
 gate = AegisGate(
     policy,
     adapter,
-    state_dir="/var/lib/aegis/state",
-    spool_dir="/var/lib/aegis/spool",
-    spool_key=b"0" * 32,
+    state_dir="aegis_state",  # use durable, non-/tmp paths in production
+    spool_dir="aegis_spool",
+    spool_key=b"0" * 32,  # demo key only; load a real 32-byte key from your KMS
 )
 
 with gate:
-    # Submit batch for real-time evaluation
-    batch = pa.RecordBatch.from_pydict(...)
+    # Five rows share a class (admitted); one row is unique (quarantined)
+    batch = pa.RecordBatch.from_pydict(
+        {
+            "patient_token": [f"tok_{i}" for i in range(6)],
+            "age": [35, 35, 35, 35, 35, 88],
+            "zipcode": ["02139"] * 5 + ["02138"],
+            "diagnosis": ["J45"] * 5 + ["I49.9"],
+        },
+        schema=schema,
+    )
     result = gate.admit(batch, batch_id="batch_20261016_001")
 
     if result.verdict == BatchVerdict.APPROVED:
         print(f"Admitted all {result.admitted_count} rows.")
-    elif result.verdict == BatchVerdict.QUARANTINED:
-        print(f"Admitted {result.admitted_count}, quarantined {result.quarantined_count}.")
+    else:
+        # PARTIAL / QUARANTINED / SPOOLED
+        print(
+            f"{result.verdict.value}: admitted {result.admitted_count}, "
+            f"quarantined {result.quarantined_count}."
+        )
 ```
 
 ### 4. Operational CLI Commands

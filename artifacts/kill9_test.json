@@ -1,0 +1,16 @@
+{
+  "sigkills": 200,
+  "k": 5,
+  "failures": [],
+  "final_state": {
+    "published_rows": 62246,
+    "quarantine_rows": 17124,
+    "classes_below_k": 0,
+    "overcounted": 0,
+    "undercounted": 0,
+    "phantom": 0,
+    "classes_checked": 1101,
+    "valid": true
+  },
+  "elapsed_seconds": 654.0
+}
