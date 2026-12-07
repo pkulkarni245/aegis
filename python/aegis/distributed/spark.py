@@ -138,18 +138,39 @@ def driver_decide(
     class_verdicts: Dict[Tuple[Any, ...], str] = {}
     class_reasons: Dict[Tuple[Any, ...], str] = {}
 
+    # Query historical Stage 2 counts in a single vectorized probe batch
+    hist_map: Dict[Tuple[Any, ...], int] = {}
+    keys_list = list(merged_counts.keys())
+    if keys_list:
+        qi_cols = [str(q["column"]) for q in gate.policy.quasi_identifiers]
+        schema = gate.adapter.describe_schema()
+        probe_arrays: List[pa.Array] = []
+        probe_names: List[str] = []
+        for idx, col in enumerate(qi_cols):
+            col_vals = [ck[idx] for ck in keys_list]
+            if schema.get_field_index(col) >= 0:
+                probe_arrays.append(pa.array(col_vals, type=schema.field(col).type))
+            else:
+                probe_arrays.append(pa.array(col_vals))
+            probe_names.append(col)
+        try:
+            probe_batch = pa.RecordBatch.from_arrays(probe_arrays, names=probe_names)
+            counts_res = gate.engine.query_class_counts(probe_batch)
+            for ck, (_, h_cnt) in zip(keys_list, counts_res):
+                hist_map[ck] = int(h_cnt)
+        except Exception:
+            hist_map = {}
+
     for ck, cand_count in merged_counts.items():
-        # Check historical counts if available
-        # When evaluating against driver engine, we simulate or query Stage 2
-        # If candidate count alone meets k:
         distinct_src_count = len(merged_sources.get(ck, set()))
+        hist_count = hist_map.get(ck, 0)
 
         if prov_cfg and distinct_src_count < min_sources:
             # Provenance diversity failed
             class_verdicts[ck] = "QUARANTINED"
             class_reasons[ck] = "PROVENANCE"
-        elif cand_count >= k:
-            # Short-circuit admission on merged partition counts
+        elif cand_count + hist_count >= k:
+            # Admission satisfied via merged partition + Stage 2 historical counts
             class_verdicts[ck] = "ADMITTED"
             class_reasons[ck] = "NONE"
         else:

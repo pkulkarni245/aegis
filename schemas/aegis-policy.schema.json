@@ -72,12 +72,34 @@
         },
         "strict_enforcement": {
           "type": "boolean"
+        },
+        "require_persistent_audit_key": {
+          "type": "boolean"
         }
       }
     },
     "k": {
       "type": "integer",
       "minimum": 2
+    },
+    "l_diversity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_l"],
+      "properties": {
+        "min_l": {
+          "type": "number",
+          "minimum": 1.0
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["WARN", "ENFORCE"]
+        }
+      }
+    },
+    "epoch": {
+      "type": "integer",
+      "minimum": 1
     },
     "subject_model": {
       "type": "string",
@@ -306,6 +328,13 @@
           "minLength": 1
         },
         "retention_days": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "encrypted_raw_vault": {
+          "type": "boolean"
+        },
+        "vault_window_hours": {
           "type": "integer",
           "minimum": 1
         }

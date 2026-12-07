@@ -15,11 +15,12 @@ use crate::generalize::generalize_value;
 use crate::identifiers::IdentifierVerifier;
 use crate::ingest::ingest_array_column;
 use crate::normalize::normalize_value;
-use crate::output::build_output_batches;
-use crate::policy::{OperatingMode, Policy, SubjectModel};
+use crate::output::build_output_batches_with_vault;
+use crate::policy::{OperatingMode, Policy, QiType, SubjectModel};
 use crate::stage1::Stage1Index;
 use crate::trie::Trie;
 use crate::value::Value;
+use crate::vault::VaultContext;
 
 /// Row-level admission verdict per AEG-GATE-004.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,6 +66,7 @@ pub enum RowReason {
     DegradedMode = 9,
     IndexInconsistency = 10,
     EngineFault = 11,
+    BelowL = 12,
 }
 
 impl RowReason {
@@ -82,6 +84,7 @@ impl RowReason {
             Self::DegradedMode => "DEGRADED_MODE",
             Self::IndexInconsistency => "INDEX_INCONSISTENCY",
             Self::EngineFault => "ENGINE_FAULT",
+            Self::BelowL => "BELOW_L",
         }
     }
 
@@ -99,6 +102,7 @@ impl RowReason {
             9 => Some(Self::DegradedMode),
             10 => Some(Self::IndexInconsistency),
             11 => Some(Self::EngineFault),
+            12 => Some(Self::BelowL),
             _ => None,
         }
     }
@@ -154,6 +158,7 @@ pub struct EvaluationCounts {
     pub degraded_mode: usize,
     pub index_inconsistency: usize,
     pub engine_fault: usize,
+    pub below_l: usize,
 }
 
 impl EvaluationCounts {
@@ -174,6 +179,7 @@ impl EvaluationCounts {
         m.insert("degraded_mode".to_string(), self.degraded_mode);
         m.insert("index_inconsistency".to_string(), self.index_inconsistency);
         m.insert("engine_fault".to_string(), self.engine_fault);
+        m.insert("below_l".to_string(), self.below_l);
         m
     }
 }
@@ -221,6 +227,7 @@ pub struct ClassDelta {
     pub row_count: u32,
     pub entity_counts: SmallVec<[(u128, u32); 4]>,
     pub sources: Vec<String>,
+    pub sensitive_counts: Vec<(Value, u32)>,
 }
 
 /// Quarantined class delta recording BELOW_K classes for reconciliation (LLR-GATE-002).
@@ -324,6 +331,8 @@ pub struct GateEvaluator<'a> {
     pub audit_key: Option<&'a [u8]>,
     pub provenance_sources: Option<&'a hashbrown::HashMap<ClassKey, hashbrown::HashSet<String>>>,
     pub burst_history: Option<&'a hashbrown::HashMap<String, Vec<(f64, usize)>>>,
+    pub vault_ctx: Option<VaultContext<'a>>,
+    pub sensitive_dict: Option<&'a Dictionary>,
 }
 
 impl<'a> GateEvaluator<'a> {
@@ -351,7 +360,19 @@ impl<'a> GateEvaluator<'a> {
             audit_key,
             provenance_sources: None,
             burst_history: None,
+            vault_ctx: None,
+            sensitive_dict: None,
         }
+    }
+
+    pub fn with_vault_ctx(mut self, vault_ctx: Option<VaultContext<'a>>) -> Self {
+        self.vault_ctx = vault_ctx;
+        self
+    }
+
+    pub fn with_sensitive_dict(mut self, sensitive_dict: Option<&'a Dictionary>) -> Self {
+        self.sensitive_dict = sensitive_dict;
+        self
     }
 
     pub fn with_provenance_sources(
@@ -575,14 +596,17 @@ impl<'a> GateEvaluator<'a> {
         // Step D: Generalize
         // -------------------------------------------------------------
         let mut evaluated_qi_values: Vec<Option<Vec<Value>>> = vec![None; num_rows];
+        let mut raw_norm_rows: Vec<Option<Vec<Value>>> = vec![None; num_rows];
         let mut remaining_candidates = Vec::new();
 
         for &row_idx in &candidate_rows {
             let mut gen_vals = Vec::with_capacity(num_qis);
+            let mut norm_vals_row = Vec::with_capacity(num_qis);
             let mut out_of_domain = false;
 
             for (qi_idx, qi) in self.policy.quasi_identifiers.iter().enumerate() {
                 let norm_val = normalized_qi_values[qi_idx][row_idx].as_ref().unwrap();
+                norm_vals_row.push(norm_val.clone());
                 match generalize_value(norm_val, qi.generalize.as_ref()) {
                     Ok(gv) => gen_vals.push(gv),
                     Err(_) => {
@@ -597,7 +621,57 @@ impl<'a> GateEvaluator<'a> {
                 row_reasons[row_idx] = RowReason::OutOfDomain;
             } else {
                 evaluated_qi_values[row_idx] = Some(gen_vals);
+                raw_norm_rows[row_idx] = Some(norm_vals_row);
                 remaining_candidates.push(row_idx);
+            }
+        }
+
+        // Capture raw normalized QI values even on INVALID_VALUE / MISSING_ANCHOR / OUT_OF_DOMAIN
+        // rows where possible, if vault_ctx is active
+        if self.vault_ctx.is_some() {
+            for (row_idx, slot) in raw_norm_rows.iter_mut().enumerate() {
+                if slot.is_none() {
+                    let vals: Vec<Value> = (0..num_qis)
+                        .map(|qi_idx| {
+                            normalized_qi_values[qi_idx][row_idx]
+                                .as_ref()
+                                .cloned()
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect();
+                    *slot = Some(vals);
+                }
+            }
+        }
+
+        // Extract primary sensitive attribute values when l_diversity is configured
+        let mut row_sensitive_values: Vec<Option<Value>> = vec![None; num_rows];
+        if self.policy.l_diversity.is_some() && !self.policy.sensitive_columns.is_empty() {
+            let sens_col_name = &self.policy.sensitive_columns[0];
+            if let Ok(col_idx) = schema.index_of(sens_col_name) {
+                let col_arr = batch.column(col_idx);
+                let inferred_type = match col_arr.data_type() {
+                    DataType::Int8
+                    | DataType::Int16
+                    | DataType::Int32
+                    | DataType::Int64
+                    | DataType::UInt8
+                    | DataType::UInt16
+                    | DataType::UInt32
+                    | DataType::UInt64 => QiType::Integer,
+                    DataType::Float32 | DataType::Float64 => QiType::Float,
+                    DataType::Boolean => QiType::Boolean,
+                    DataType::Date32 => QiType::Date,
+                    DataType::Timestamp(_, _) => QiType::Timestamp,
+                    _ => QiType::String,
+                };
+                if let Ok(ingested) = ingest_array_column(col_arr, inferred_type, sens_col_name) {
+                    for (r, v_res) in ingested.into_iter().enumerate() {
+                        if let Ok(v) = v_res {
+                            row_sensitive_values[r] = Some(v);
+                        }
+                    }
+                }
             }
         }
 
@@ -752,6 +826,7 @@ impl<'a> GateEvaluator<'a> {
                 &row_entity_ids,
                 &evaluated_qi_values,
                 &row_provenance_sources,
+                &row_sensitive_values,
                 &mut row_verdicts,
                 &mut row_reasons,
                 &mut stage_stats,
@@ -763,6 +838,7 @@ impl<'a> GateEvaluator<'a> {
                 &row_entity_ids,
                 &evaluated_qi_values,
                 &row_provenance_sources,
+                &row_sensitive_values,
                 &mut row_verdicts,
                 &mut row_reasons,
                 &mut stage_stats,
@@ -816,6 +892,7 @@ impl<'a> GateEvaluator<'a> {
             &row_class_keys,
             &row_entity_ids,
             &row_provenance_sources,
+            &row_sensitive_values,
             &evaluated_qi_values,
             &provisional_dicts,
             batch_id,
@@ -849,6 +926,7 @@ impl<'a> GateEvaluator<'a> {
                 RowReason::DegradedMode => counts.degraded_mode += 1,
                 RowReason::IndexInconsistency => counts.index_inconsistency += 1,
                 RowReason::EngineFault => counts.engine_fault += 1,
+                RowReason::BelowL => counts.below_l += 1,
             }
         }
 
@@ -865,7 +943,7 @@ impl<'a> GateEvaluator<'a> {
         // -------------------------------------------------------------
         // Build Output Batches (output.rs)
         // -------------------------------------------------------------
-        let output_batches = build_output_batches(
+        let output_batches = build_output_batches_with_vault(
             batch,
             batch_id,
             self.policy,
@@ -874,8 +952,10 @@ impl<'a> GateEvaluator<'a> {
             &row_verdicts,
             &row_reasons,
             &evaluated_qi_values,
+            Some(&raw_norm_rows),
             &row_class_keys,
             options,
+            self.vault_ctx.as_ref(),
         )?;
 
         let elapsed = start_time.elapsed().as_secs_f64();
@@ -910,6 +990,7 @@ impl<'a> GateEvaluator<'a> {
         row_entity_ids: &[Option<u128>],
         evaluated_qi_values: &[Option<Vec<Value>>],
         row_provenance_sources: &[Option<String>],
+        row_sensitive_values: &[Option<Value>],
         row_verdicts: &mut [RowVerdict],
         row_reasons: &mut [RowReason],
         stats: &mut StageStats,
@@ -954,6 +1035,7 @@ impl<'a> GateEvaluator<'a> {
                 &entities,
                 &sources,
                 evaluated_qi_values,
+                row_sensitive_values,
                 stats,
             )?;
 
@@ -977,6 +1059,7 @@ impl<'a> GateEvaluator<'a> {
         row_entity_ids: &[Option<u128>],
         evaluated_qi_values: &[Option<Vec<Value>>],
         row_provenance_sources: &[Option<String>],
+        row_sensitive_values: &[Option<Value>],
         row_verdicts: &mut [RowVerdict],
         row_reasons: &mut [RowReason],
         stats: &mut StageStats,
@@ -1011,6 +1094,7 @@ impl<'a> GateEvaluator<'a> {
                 entities,
                 sources,
                 evaluated_qi_values,
+                row_sensitive_values,
                 stats,
             )?;
 
@@ -1023,6 +1107,41 @@ impl<'a> GateEvaluator<'a> {
         Ok(())
     }
 
+    fn satisfies_l_diversity(
+        &self,
+        class_key: &ClassKey,
+        class_rows: &[usize],
+        row_sensitive_values: &[Option<Value>],
+    ) -> bool {
+        let Some(ld) = &self.policy.l_diversity else {
+            return true;
+        };
+        if !ld.mode.eq_ignore_ascii_case("ENFORCE") || self.policy.sensitive_columns.is_empty() {
+            return true;
+        }
+        let mut temp_prov = BatchProvisionalDict::new();
+        let mut cand_counts: SmallVec<[(u32, u32); 8]> = SmallVec::new();
+        for &r in class_rows {
+            if let Some(val) = &row_sensitive_values[r] {
+                let code = if let Some(sd) = self.sensitive_dict {
+                    sd.get_code(val)
+                        .unwrap_or_else(|| temp_prov.get_or_create(val))
+                } else {
+                    temp_prov.get_or_create(val)
+                };
+                if let Some(entry) = cand_counts.iter_mut().find(|(c, _)| *c == code) {
+                    entry.1 += 1;
+                } else {
+                    cand_counts.push((code, 1));
+                }
+            }
+        }
+        let eff_l = self
+            .trie
+            .effective_l_with_candidates(class_key, &cand_counts);
+        eff_l + 1e-9 >= ld.min_l
+    }
+
     /// Normative Step F decision logic for a single class.
     #[allow(clippy::too_many_arguments)]
     fn decide_single_class(
@@ -1032,6 +1151,7 @@ impl<'a> GateEvaluator<'a> {
         entities: &[u128],
         sources: &[String],
         evaluated_qi_values: &[Option<Vec<Value>>],
+        row_sensitive_values: &[Option<Value>],
         stats: &mut StageStats,
     ) -> Result<(RowVerdict, RowReason), CoreError> {
         let is_entity = self.policy.subject_model == SubjectModel::Entity;
@@ -1068,11 +1188,13 @@ impl<'a> GateEvaluator<'a> {
         // F.1: Short-circuit (candidate_count(t) >= k)
         if cand_count >= k {
             stats.short_circuit += 1;
-            if satisfies_provenance {
-                return Ok((RowVerdict::Admitted, RowReason::None));
-            } else {
+            if !satisfies_provenance {
                 return Ok((RowVerdict::Quarantined, RowReason::Provenance));
             }
+            if !self.satisfies_l_diversity(class_key, class_rows, row_sensitive_values) {
+                return Ok((RowVerdict::Quarantined, RowReason::BelowL));
+            }
+            return Ok((RowVerdict::Admitted, RowReason::None));
         }
 
         // F.2: Stage 1 void evaluation (if available and fresh)
@@ -1132,10 +1254,16 @@ impl<'a> GateEvaluator<'a> {
                     self.trie
                         .evaluate_class_entity_admission(class_key, &unique_entities, k);
                 if admitted {
-                    if satisfies_provenance {
-                        Ok((RowVerdict::Admitted, RowReason::None))
-                    } else {
+                    if !satisfies_provenance {
                         Ok((RowVerdict::Quarantined, RowReason::Provenance))
+                    } else if !self.satisfies_l_diversity(
+                        class_key,
+                        class_rows,
+                        row_sensitive_values,
+                    ) {
+                        Ok((RowVerdict::Quarantined, RowReason::BelowL))
+                    } else {
+                        Ok((RowVerdict::Admitted, RowReason::None))
                     }
                 } else {
                     Ok((RowVerdict::Quarantined, RowReason::BelowK))
@@ -1143,10 +1271,16 @@ impl<'a> GateEvaluator<'a> {
             } else {
                 let hist = self.trie.lookup(class_key);
                 if hist + cand_count >= k {
-                    if satisfies_provenance {
-                        Ok((RowVerdict::Admitted, RowReason::None))
-                    } else {
+                    if !satisfies_provenance {
                         Ok((RowVerdict::Quarantined, RowReason::Provenance))
+                    } else if !self.satisfies_l_diversity(
+                        class_key,
+                        class_rows,
+                        row_sensitive_values,
+                    ) {
+                        Ok((RowVerdict::Quarantined, RowReason::BelowL))
+                    } else {
+                        Ok((RowVerdict::Admitted, RowReason::None))
                     }
                 } else {
                     Ok((RowVerdict::Quarantined, RowReason::BelowK))
@@ -1168,6 +1302,7 @@ impl<'a> GateEvaluator<'a> {
         row_class_keys: &[Option<ClassKey>],
         row_entity_ids: &[Option<u128>],
         row_provenance_sources: &[Option<String>],
+        row_sensitive_values: &[Option<Value>],
         evaluated_qi_values: &[Option<Vec<Value>>],
         provisional_dicts: &[BatchProvisionalDict],
         batch_id: &str,
@@ -1175,7 +1310,13 @@ impl<'a> GateEvaluator<'a> {
     ) -> (Vec<ClassDelta>, Vec<QuarantineDelta>) {
         let mut class_to_admitted_rows: HashMap<
             ClassKey,
-            (u32, HashMap<u128, u32>, hashbrown::HashSet<String>, usize),
+            (
+                u32,
+                HashMap<u128, u32>,
+                hashbrown::HashSet<String>,
+                usize,
+                HashMap<Value, u32>,
+            ),
         > = HashMap::new();
         let mut class_to_quarantined_rows: HashMap<
             ClassKey,
@@ -1188,15 +1329,24 @@ impl<'a> GateEvaluator<'a> {
 
             if let Some(ck) = &row_class_keys[i] {
                 if is_shadow || v == RowVerdict::Admitted {
-                    let entry = class_to_admitted_rows
-                        .entry(ck.clone())
-                        .or_insert_with(|| (0, HashMap::new(), hashbrown::HashSet::new(), i));
+                    let entry = class_to_admitted_rows.entry(ck.clone()).or_insert_with(|| {
+                        (
+                            0,
+                            HashMap::new(),
+                            hashbrown::HashSet::new(),
+                            i,
+                            HashMap::new(),
+                        )
+                    });
                     entry.0 += 1;
                     if let Some(ent) = row_entity_ids[i] {
                         *entry.1.entry(ent).or_insert(0) += 1;
                     }
                     if let Some(src) = &row_provenance_sources[i] {
                         entry.2.insert(src.clone());
+                    }
+                    if let Some(sval) = &row_sensitive_values[i] {
+                        *entry.4.entry(sval.clone()).or_insert(0) += 1;
                     }
                 } else if v == RowVerdict::Quarantined
                     && (r == RowReason::BelowK || r == RowReason::Provenance)
@@ -1217,7 +1367,9 @@ impl<'a> GateEvaluator<'a> {
 
         // Build ClassDeltas
         let mut deltas = Vec::with_capacity(class_to_admitted_rows.len());
-        for (ck, (row_count, ent_counts, sources_set, sample_row_idx)) in class_to_admitted_rows {
+        for (ck, (row_count, ent_counts, sources_set, sample_row_idx, sens_map)) in
+            class_to_admitted_rows
+        {
             // Find novel values for this class key
             let mut novel_values = Vec::new();
             if let Some(row_vals) = &evaluated_qi_values[sample_row_idx] {
@@ -1249,12 +1401,16 @@ impl<'a> GateEvaluator<'a> {
             let mut sources_vec: Vec<String> = sources_set.into_iter().collect();
             sources_vec.sort();
 
+            let mut sens_vec: Vec<(Value, u32)> = sens_map.into_iter().collect();
+            sens_vec.sort_by(|a, b| a.0.cmp(&b.0));
+
             deltas.push(ClassDelta {
                 class_key: ck,
                 novel_values,
                 row_count,
                 entity_counts: ent_vec,
                 sources: sources_vec,
+                sensitive_counts: sens_vec,
             });
         }
         deltas.sort_by(|a, b| a.class_key.cmp(&b.class_key));

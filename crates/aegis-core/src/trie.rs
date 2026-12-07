@@ -129,6 +129,8 @@ pub struct Trie {
     max_memory_bytes: usize,
     saturated: bool,
     entity_bookkeeper: Option<EntityBookkeeper>,
+    #[serde(default)]
+    sensitive_sketches: Vec<SmallVec<[(u32, u32); 4]>>,
 }
 
 impl Trie {
@@ -147,6 +149,7 @@ impl Trie {
             max_memory_bytes,
             saturated: false,
             entity_bookkeeper: None,
+            sensitive_sketches: Vec::new(),
         }
     }
 
@@ -281,6 +284,70 @@ impl Trie {
     #[inline]
     pub fn leaf_count(&self, leaf_id: u32) -> u32 {
         self.leaf_counts[leaf_id as usize]
+    }
+
+    /// Records a sensitive-attribute value occurrence at the given class key's leaf.
+    pub fn record_sensitive_count(&mut self, key: &ClassKey, sens_code: u32, delta: u32) {
+        if delta == 0 {
+            return;
+        }
+        if let Some(leaf_id) = self.lookup_leaf_id(key) {
+            let idx = leaf_id as usize;
+            if self.sensitive_sketches.len() <= idx {
+                self.sensitive_sketches.resize_with(idx + 1, SmallVec::new);
+            }
+            let sketch = &mut self.sensitive_sketches[idx];
+            for (code, cnt) in sketch.iter_mut() {
+                if *code == sens_code {
+                    *cnt += delta;
+                    return;
+                }
+            }
+            sketch.push((sens_code, delta));
+        }
+    }
+
+    /// Returns sensitive-value `(code, count)` frequency sketch for a class key if tracked.
+    pub fn leaf_sensitive_counts(&self, key: &ClassKey) -> Option<&[(u32, u32)]> {
+        let leaf_id = self.lookup_leaf_id(key)?;
+        self.sensitive_sketches
+            .get(leaf_id as usize)
+            .map(|sv| sv.as_slice())
+    }
+
+    /// Computes effective Shannon l-diversity `exp(H(S))` for a leaf, combining any
+    /// additional candidate sensitive counts. Returns `f64::INFINITY` if no sensitive
+    /// data has been recorded yet.
+    pub fn effective_l_with_candidates(&self, key: &ClassKey, cand_counts: &[(u32, u32)]) -> f64 {
+        let mut merged: SmallVec<[(u32, u32); 8]> = SmallVec::new();
+        if let Some(hist) = self.leaf_sensitive_counts(key) {
+            for &(c, n) in hist {
+                merged.push((c, n));
+            }
+        }
+        for &(c, n) in cand_counts {
+            if n == 0 {
+                continue;
+            }
+            if let Some(entry) = merged.iter_mut().find(|(ec, _)| *ec == c) {
+                entry.1 += n;
+            } else {
+                merged.push((c, n));
+            }
+        }
+        let total: u64 = merged.iter().map(|&(_, n)| n as u64).sum();
+        if total == 0 {
+            return f64::INFINITY;
+        }
+        let total_f = total as f64;
+        let mut entropy = 0.0f64;
+        for &(_, n) in &merged {
+            if n > 0 {
+                let p = (n as f64) / total_f;
+                entropy -= p * p.ln();
+            }
+        }
+        entropy.exp()
     }
 
     /// Insert or increment count for a class key (LLR-TRIE-004).

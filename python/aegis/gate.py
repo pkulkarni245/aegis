@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 import pyarrow as pa
 
+import aegis
 from aegis._core import Engine
 from aegis.adapters.base import CommitResult, QuarantineFilter, StorageAdapter
 from aegis.erosion import ErosionEvent
@@ -33,10 +35,26 @@ from aegis.exceptions import (
     SnapshotFormatError,
     SnapshotPolicyMismatchError,
     SpoolFullError,
+    StalePolicyEpochError,
 )
 from aegis.hydrator import Hydrator
-from aegis.keys import load_audit_key, load_spool_key
+from aegis.keys import (
+    load_or_create_persistent_audit_key,
+    load_spool_key,
+    load_vault_key,
+)
 from aegis.ledger import AuditLedger
+from aegis.migration import (
+    inspect_aggregates as _inspect_aggregates,
+)
+from aegis.migration import (
+    migrate_policy as _migrate_policy,
+)
+from aegis.migration import (
+    preserve_quarantine_timestamps,
+    rekey_entity_column,
+    write_active_policy_state,
+)
 from aegis.models import AdmissionResult, BatchVerdict
 from aegis.policy import Policy
 from aegis.reconciler import Reconciler, unpack_quarantined_table
@@ -59,6 +77,8 @@ class AegisGate:
         spool_key: Optional[bytes] = None,
         audit_key: Optional[bytes] = None,
         snapshot_key: Optional[bytes] = None,
+        vault_key: Optional[bytes] = None,
+        vault_key_id: Optional[str] = None,
     ) -> None:
         self.policy = policy
         self.adapter = adapter
@@ -66,6 +86,14 @@ class AegisGate:
         self.spool_dir = Path(spool_dir) if spool_dir is not None else (self.state_dir / "spool")
         self._spool_key = spool_key
         self._audit_key = audit_key
+        self._vault_key = vault_key
+        self._vault_key_id = vault_key_id
+        self._resolved_spool_key: Optional[bytes] = None
+        self._resolved_spool_key_id: str = "default"
+        self._resolved_audit_key: Optional[bytes] = None
+        self._resolved_audit_key_id: str = "default"
+        self._resolved_vault_key: Optional[bytes] = None
+        self._resolved_vault_key_id: str = "default"
 
         if snapshot_key is not None:
             self._snapshot_key: Optional[bytes] = snapshot_key
@@ -160,15 +188,36 @@ class AegisGate:
             except CapabilityNotSupportedError:
                 pass
 
-        # 3. Cryptographic keys (AEG-PII-007, AEG-FLT-002, LLR-SPL-002)
+        # 3. Cryptographic keys (AEG-PII-007, AEG-FLT-002, LLR-SPL-002, K-G3 Vault)
         spool_key, spool_key_id = load_spool_key(self._spool_key)
         if self.policy.mode == "ENFORCE" and spool_key is None:
             raise ConfigurationError(
                 "Missing required key: AEGIS_SPOOL_KEY (required in ENFORCE mode)"
             )
-        audit_key, audit_key_id = load_audit_key(self._audit_key)
-        if audit_key is None:
-            audit_key = secrets.token_bytes(32)
+        require_env_audit = self.policy.mode == "ENFORCE" and bool(
+            self.policy.raw.get("enforcement", {}).get("require_persistent_audit_key", False)
+        )
+        audit_key, audit_key_id = load_or_create_persistent_audit_key(
+            self.state_dir,
+            explicit_key=self._audit_key,
+            require_env_key=require_env_audit,
+        )
+        vault_key, vault_key_id = load_vault_key(self._vault_key, self._vault_key_id)
+        if (
+            self.policy.mode == "ENFORCE"
+            and bool(self.policy.raw.get("quarantine", {}).get("encrypted_raw_vault", False))
+            and vault_key is None
+        ):
+            raise ConfigurationError(
+                "Missing required key: AEGIS_VAULT_KEY "
+                "(required when encrypted_raw_vault is enabled in ENFORCE mode)"
+            )
+        self._resolved_spool_key = spool_key
+        self._resolved_spool_key_id = spool_key_id
+        self._resolved_audit_key = audit_key
+        self._resolved_audit_key_id = audit_key_id
+        self._resolved_vault_key = vault_key
+        self._resolved_vault_key_id = vault_key_id
 
         # 4. Instantiate Engine
         self.engine = Engine(
@@ -176,7 +225,21 @@ class AegisGate:
             audit_key=audit_key,
             spool_key=spool_key,
             spool_key_id=spool_key_id,
+            vault_key=vault_key,
+            vault_key_id=vault_key_id,
         )
+
+        # Sync CAS active policy metadata for sibling replicas (T-5)
+        try:
+            self.adapter.set_active_policy_metadata(
+                self.engine.policy_hash(), int(self.policy.raw.get("epoch", 1))
+            )
+        except Exception:
+            pass
+        try:
+            write_active_policy_state(self.state_dir, self.policy.table_name, self.policy)
+        except Exception:
+            pass
 
         # Start in degraded mode during recovery (AEG-PER-004, Section 12.3)
         self.engine.enter_degraded("startup")
@@ -490,6 +553,14 @@ class AegisGate:
         m["aegis_erosion_events_total"] = float(len(self._erosion_events))
         m["aegis_foreign_writes_detected_total"] = float(self._foreign_writes_detected)
         m["aegis_reconciler_released_total"] = float(self._reconciler_released_total)
+        m["aegis_policy_epoch"] = float(int(self.policy.raw.get("epoch", 1)))
+        try:
+            agg = self.inspect_aggregates()
+            m["aegis_quarantine_oldest_age_seconds"] = float(
+                agg.get("oldest_quarantine_age_seconds", 0.0)
+            )
+        except Exception:
+            m["aegis_quarantine_oldest_age_seconds"] = 0.0
 
         if self._quarantined_by_reason:
             for r, cnt in self._quarantined_by_reason.items():
@@ -609,8 +680,9 @@ class AegisGate:
         # Batch refusals (SchemaMismatch, UnclassifiedColumn, ScrubVerification, BatchRejected)
         # propagate to caller without writing or spooling (LLR-ORC-002).
         opts_batch_id_column = self.adapter.capabilities().batch_id_column
+        eval_input = self._prepare_eval_input(batch)
         try:
-            plan = self.engine.evaluate(batch, batch_id, batch_id_column=opts_batch_id_column)
+            plan = self.engine.evaluate(eval_input, batch_id, batch_id_column=opts_batch_id_column)
         except IndexInconsistencyError:
             try:
                 self.engine.spool_write(str(self.spool_dir), batch, batch_id, "INDEX_INCONSISTENCY")
@@ -624,7 +696,7 @@ class AegisGate:
 
         # AEG-ENF-004: Fail closed if class was marked overcounted by verify-index
         if self._failed_closed_classes:
-            counts_res = self.engine.query_class_counts(batch)
+            counts_res = self.engine.query_class_counts(eval_input)
             cids = {cid for cid, _ in counts_res if cid}
             if cids.intersection(self._failed_closed_classes):
                 logger.warning(
@@ -654,19 +726,33 @@ class AegisGate:
 
             for attempt in range(1, 5):
                 try:
+                    adm_to_commit = self._stamp_epoch_column(plan.admitted)
                     metadata = {
                         "batch_id": batch_id,
                         "policy_hash": self.engine.policy_hash(),
-                        "aegis_version": "0.1.0",
+                        "policy_epoch": str(int(self.policy.raw.get("epoch", 1))),
+                        "aegis_version": str(aegis.__version__),
                     }
                     commit_res = self.adapter.commit(
-                        plan.admitted,
+                        adm_to_commit,
                         plan.quarantined,
                         batch_id,
                         expected_watermark=expected_watermark,
                         metadata=metadata,
                     )
                     break
+                except StalePolicyEpochError:
+                    # Sibling replica saw policy migration/epoch cutover (T-5): reload & re-evaluate
+                    if attempt == 4:
+                        raise
+                    if not self._reload_from_active_policy_unlocked():
+                        raise
+                    eval_input = self._prepare_eval_input(batch)
+                    plan = self.engine.evaluate(
+                        eval_input, batch_id, batch_id_column=opts_batch_id_column
+                    )
+                    self.engine.validate_plan(plan)
+                    expected_watermark = self.engine.watermark()
                 except CommitConflictError:
                     if attempt == 4:
                         if self.policy.mode == "SHADOW":
@@ -701,8 +787,9 @@ class AegisGate:
                             or self.policy.subject_model == "ENTITY"
                             or bool(self.policy.raw.get("burst"))
                         ):
+                            eval_input = self._prepare_eval_input(batch)
                             plan = self.engine.evaluate(
-                                batch, batch_id, batch_id_column=opts_batch_id_column
+                                eval_input, batch_id, batch_id_column=opts_batch_id_column
                             )
                             if plan.spooled is not None and plan.spooled.num_rows > 0:
                                 self.engine.spool_write(
@@ -770,8 +857,10 @@ class AegisGate:
                             f.name: str(plan.quarantined[f.name][r].as_py())
                             for f in plan.quarantined.schema
                         }
-                        c_hash = hashlib.sha256(
-                            json.dumps(row_dict, sort_keys=True).encode("utf-8")
+                        c_hash = hmac.new(
+                            self._resolved_audit_key or b"\x00" * 32,
+                            json.dumps(row_dict, sort_keys=True).encode("utf-8"),
+                            hashlib.sha256,
                         ).digest()
                         q_records.append((row_id, c_hash))
                 self._ledger.append_batch_decision(
@@ -834,10 +923,11 @@ class AegisGate:
         *,
         limit: Optional[int] = None,
     ) -> list[AdmissionResult]:
-        """Re-evaluate rows quarantined under previous policy hashes (AEG-QUA-007).
+        """Re-evaluate rows quarantined under previous policy hashes (AEG-QUA-007, K-G5).
 
-        Rows admitted are committed to protected table and marked RELEASED in quarantine.
-        Rows not admitted remain quarantined under the active policy hash.
+        Rows admitted are committed to protected table and marked RELEASED in quarantine
+        (shredding `_aegis_raw_vault`). Rows still quarantined are updated in-place under
+        the active policy hash while strictly preserving original `_aegis_quarantined_at`.
         """
         if not self._is_open or self.engine is None:
             return []
@@ -869,35 +959,112 @@ class AegisGate:
         results: list[AdmissionResult] = []
         caps = self.adapter.capabilities()
         chunk_size = 1000
+        epoch = int(self.policy.raw.get("epoch", 1))
 
         for offset in range(0, clean_batch.num_rows, chunk_size):
-            chunk = clean_batch.slice(offset, min(chunk_size, clean_batch.num_rows - offset))
-            chunk_row_ids = row_ids[offset : offset + chunk.num_rows]
+            clen = min(chunk_size, clean_batch.num_rows - offset)
+            chunk = self._prepare_eval_input(clean_batch.slice(offset, clen))
+            chunk_raw_q = q_tbl.slice(offset, clen)
+            chunk_row_ids = row_ids[offset : offset + clen]
             ids_hash = hashlib.sha256("".join(chunk_row_ids).encode()).hexdigest()[:20]
             reeval_batch_id = f"reeval-{ids_hash}"
 
-            plan = self.engine.evaluate(
-                chunk,
-                reeval_batch_id,
-                batch_id_column=caps.batch_id_column,
-                path="auto",
-                release=False,
-            )
+            with self._commit_lock:
+                plan = self.engine.evaluate(
+                    chunk,
+                    reeval_batch_id,
+                    batch_id_column=caps.batch_id_column,
+                    path="auto",
+                    release=False,
+                )
+                expected_watermark = self.engine.watermark()
+                commit_res = None
+
+                for attempt in range(1, 5):
+                    verdicts = [str(v) for v in plan.row_verdicts.to_pylist()]
+                    admitted_row_ids = [
+                        chunk_row_ids[i] for i, v in enumerate(verdicts) if v == "ADMITTED"
+                    ]
+                    stay_indices = [i for i, v in enumerate(verdicts) if v != "ADMITTED"]
+                    try:
+                        adm_to_commit = self._stamp_epoch_column(plan.admitted)
+                        commit_res = self.adapter.commit(
+                            adm_to_commit,
+                            None,
+                            reeval_batch_id,
+                            expected_watermark=expected_watermark,
+                            metadata={
+                                "reevaluate": "true",
+                                "policy_hash": active_hash,
+                                "policy_epoch": str(epoch),
+                            },
+                            released_row_ids=admitted_row_ids if admitted_row_ids else None,
+                        )
+                        if (
+                            plan.quarantined is not None
+                            and plan.quarantined.num_rows > 0
+                            and stay_indices
+                        ):
+                            orig_stay_slice = chunk_raw_q.take(stay_indices)
+                            upd_stay = preserve_quarantine_timestamps(
+                                plan.quarantined, orig_stay_slice, keep_original_identity=True
+                            )
+                            self.adapter.update_quarantine_rows(
+                                upd_stay, active_hash, f"{reeval_batch_id}-qupd"
+                            )
+                        break
+                    except StalePolicyEpochError:
+                        if attempt == 4 or not self._reload_from_active_policy_unlocked():
+                            raise
+                        active_hash = self.engine.policy_hash()
+                        chunk = self._prepare_eval_input(clean_batch.slice(offset, clen))
+                        plan = self.engine.evaluate(
+                            chunk,
+                            reeval_batch_id,
+                            batch_id_column=caps.batch_id_column,
+                            path="auto",
+                            release=False,
+                        )
+                        expected_watermark = self.engine.watermark()
+                    except CommitConflictError:
+                        if attempt == 4:
+                            raise
+                        if self.adapter.capabilities().change_feed:
+                            cols = self._all_policy_columns()
+                            for cs in self.adapter.stream_changes(self.engine.watermark(), cols):
+                                self.engine.apply_changes(cs.watermark, cs.inserted, cs.deleted)
+                        plan = self.engine.evaluate(
+                            chunk,
+                            reeval_batch_id,
+                            batch_id_column=caps.batch_id_column,
+                            path="auto",
+                            release=False,
+                        )
+                        expected_watermark = self.engine.watermark()
+
+                assert commit_res is not None
+                candidates: list[str] = []
+                if not commit_res.already_committed:
+                    candidates = self.engine.apply(plan, commit_res.new_watermark)
+                    if self._ledger is not None:
+                        self._ledger.append_entry(
+                            event_type="REEVALUATE",
+                            batch_id=reeval_batch_id,
+                            policy_hash=active_hash,
+                            watermark_before=expected_watermark,
+                            watermark_after=commit_res.new_watermark,
+                            counts=plan.counts,
+                            reasons={},
+                            details={
+                                "released_rows": len(admitted_row_ids),
+                                "remaining_quarantined": len(stay_indices),
+                            },
+                        )
+
+            if candidates and self._reconciler is not None:
+                self._reconciler.notify(candidates)
 
             adm_cnt = plan.counts.get("admitted", 0)
-            with self._commit_lock:
-                expected_watermark = self.engine.watermark()
-                commit_res = self.adapter.commit(
-                    plan.admitted,
-                    plan.quarantined,
-                    reeval_batch_id,
-                    expected_watermark=expected_watermark,
-                    metadata={"reevaluate": "true", "active_policy": active_hash},
-                    released_row_ids=chunk_row_ids,
-                )
-                if not commit_res.already_committed:
-                    self.engine.apply(plan, commit_res.new_watermark)
-
             res = AdmissionResult(
                 batch_id=reeval_batch_id,
                 verdict=BatchVerdict(plan.verdict),
@@ -914,6 +1081,174 @@ class AegisGate:
             results.append(res)
 
         return results
+
+    def _prepare_eval_input(self, batch: pa.RecordBatch | pa.Table) -> pa.RecordBatch | pa.Table:
+        """Apply epoch-scoped entity pseudonymization when epoch > 1 unless cross-linked."""
+        epoch = int(self.policy.raw.get("epoch", 1))
+        if (
+            self.policy.subject_model == "ENTITY"
+            and self.policy.entity_key
+            and epoch > 1
+            and not bool(self.policy.raw.get("allow_cross_epoch_entity_link", False))
+            and self._resolved_audit_key is not None
+        ):
+            return rekey_entity_column(
+                batch, self.policy.entity_key, self._resolved_audit_key, epoch
+            )
+        return batch
+
+    def _stamp_epoch_column(self, admitted: Optional[pa.RecordBatch]) -> Optional[pa.RecordBatch]:
+        """Attach `_aegis_policy_epoch` when target table carries epoch tracking or epoch > 1."""
+        if admitted is None or admitted.num_rows == 0:
+            return admitted
+        epoch = int(self.policy.raw.get("epoch", 1))
+        if "_aegis_policy_epoch" in admitted.schema.names:
+            idx = admitted.schema.get_field_index("_aegis_policy_epoch")
+            arr = pa.array([epoch] * admitted.num_rows, type=pa.int64())
+            return pa.RecordBatch.from_arrays(
+                [admitted.column(i) if i != idx else arr for i in range(admitted.num_columns)],
+                schema=admitted.schema,
+            )
+        if epoch > 1 or "_aegis_policy_epoch" in self.adapter.describe_schema().names:
+            return admitted.append_column(
+                pa.field("_aegis_policy_epoch", pa.int64(), nullable=True),
+                pa.array([epoch] * admitted.num_rows, type=pa.int64()),
+            )
+        return admitted
+
+    def _pause_background_threads(self) -> None:
+        if self._reconciler is not None:
+            self._reconciler.stop()
+        if self._snapshotter is not None:
+            self._snapshotter.stop()
+        if self._hydrator is not None:
+            self._hydrator.stop()
+
+    def _resume_background_threads(self) -> None:
+        snap_dir = self.state_dir / "snapshots"
+        snap_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        snap_path = snap_dir / f"{self.policy.table_name}.aegissnap"
+        if self._snapshotter is not None and self.engine is not None:
+            snap_cfg = self.policy.raw.get("snapshot", {})
+            self._snapshotter = Snapshotter(
+                self.engine,
+                snap_path,
+                interval_seconds=float(snap_cfg.get("interval_seconds", 60.0)),
+                every_admitted_rows=int(snap_cfg.get("every_admitted_rows", 100_000)),
+                snapshot_key=self._snapshot_key,
+            )
+            self._snapshotter.start()
+        if self._reconciler is not None:
+            rec_cfg = self.policy.raw.get("reconciler") or {}
+            self._reconciler = Reconciler(
+                self, period_seconds=float(rec_cfg.get("period_seconds", 5.0))
+            )
+            self._reconciler.start()
+        if self._hydrator is not None and self.adapter.capabilities().change_feed:
+            self._hydrator = Hydrator(self, period_seconds=2.0)
+            self._hydrator.start()
+
+    def _swap_engine_unlocked(self, new_policy: Policy) -> None:
+        """Instantiate a fresh Engine for `new_policy` preserving resolved keys."""
+        self.policy = new_policy
+        self.engine = Engine(
+            new_policy.json_str,
+            audit_key=self._resolved_audit_key,
+            spool_key=self._resolved_spool_key,
+            spool_key_id=self._resolved_spool_key_id,
+            vault_key=self._resolved_vault_key,
+            vault_key_id=self._resolved_vault_key_id,
+        )
+
+    def _reload_from_active_policy_unlocked(self) -> bool:
+        """Reload gate policy & trie state from `state_dir/active_policy.json` (T-5)."""
+        active_file = self.state_dir / "active_policy.json"
+        if not active_file.exists():
+            return False
+        new_policy = Policy.load(active_file)
+        self._swap_engine_unlocked(new_policy)
+        snap_path = self.state_dir / "snapshots" / f"{new_policy.table_name}.aegissnap"
+        assert self.engine is not None
+        loaded = False
+        if snap_path.exists():
+            try:
+                if is_snapshot_encrypted(snap_path) and self._snapshot_key is not None:
+                    dec = decrypt_snapshot_bytes(snap_path.read_bytes(), self._snapshot_key)
+                    dec_tmp = snap_path.with_suffix(f".tmp_rel_{secrets.token_hex(4)}")
+                    try:
+                        dec_tmp.write_bytes(dec)
+                        self.engine.load_snapshot(str(dec_tmp))
+                    finally:
+                        dec_tmp.unlink(missing_ok=True)
+                else:
+                    self.engine.load_snapshot(str(snap_path))
+                loaded = True
+            except Exception:
+                loaded = False
+        if not loaded:
+            cols = self._all_policy_columns()
+            wm, reader = self.adapter.open_snapshot(cols)
+            self.engine.build_begin(wm)
+            for b in reader:
+                if b.num_rows > 0:
+                    self.engine.build_feed(b)
+            self.engine.build_finish()
+        self._load_stage1_bounds()
+        try:
+            flt = QuarantineFilter(
+                policy_hash=self.engine.policy_hash(), state="QUARANTINED", reason=None
+            )
+            q_tbl = self.adapter.read_quarantined(flt)
+            if q_tbl.num_rows > 0:
+                q_batch, _ = unpack_quarantined_table(
+                    q_tbl, self.adapter.describe_schema(), keep_audit=True
+                )
+                self.engine.quarantine_load(q_batch)
+        except Exception:
+            pass
+        return True
+
+    def reload_policy(self, new_policy: Optional[Policy] = None) -> dict[str, Any]:
+        """Thread-safely hot-swap active gate policy and reload trie state (T-5)."""
+        if not self._is_open or self.engine is None:
+            raise RuntimeError("AegisGate must be opened before reloading policy")
+        self._pause_background_threads()
+        try:
+            with self._commit_lock:
+                if new_policy is not None:
+                    old_epoch = int(self.policy.raw.get("epoch", 1))
+                    new_epoch = int(new_policy.raw.get("epoch", old_epoch))
+                    self.adapter.set_active_policy_metadata(new_policy.policy_hash, new_epoch)
+                    write_active_policy_state(self.state_dir, new_policy.table_name, new_policy)
+                ok = self._reload_from_active_policy_unlocked()
+                return {
+                    "reloaded": ok,
+                    "policy_hash": self.engine.policy_hash() if self.engine else None,
+                    "policy_epoch": int(self.policy.raw.get("epoch", 1)),
+                }
+        finally:
+            self._resume_background_threads()
+
+    def migrate_policy(
+        self,
+        new_policy: Policy,
+        *,
+        keyring: Optional[dict[str, bytes]] = None,
+        revoked_windows: Optional[Sequence[int]] = None,
+        allow_cross_epoch_entity_link: bool = False,
+    ) -> dict[str, Any]:
+        """Execute dual-mode migration (PURE_COARSENING rewrite or BOUNDARY_SHIFT epoch cutover)."""
+        return _migrate_policy(
+            self,
+            new_policy,
+            keyring=keyring,
+            revoked_windows=revoked_windows,
+            allow_cross_epoch_entity_link=allow_cross_epoch_entity_link,
+        )
+
+    def inspect_aggregates(self) -> dict[str, Any]:
+        """Return strictly k-suppressed operational quarantine and trie aggregates (K-G6)."""
+        return _inspect_aggregates(self)
 
     @property
     def is_open(self) -> bool:

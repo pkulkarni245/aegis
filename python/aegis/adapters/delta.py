@@ -24,7 +24,7 @@ from aegis.adapters.base import (
     Stage1Bounds,
     StorageAdapter,
 )
-from aegis.exceptions import CommitConflictError
+from aegis.exceptions import CommitConflictError, StalePolicyEpochError
 
 logger = logging.getLogger("aegis.adapters.delta")
 
@@ -61,6 +61,8 @@ class DeltaAdapter(StorageAdapter):
         self._table: Optional[DeltaTable] = None
         self._quarantine_table: Optional[DeltaTable] = None
         self._committed_batch_ids: set[str] = set()
+        self._active_policy_hash: Optional[str] = None
+        self._active_policy_epoch: int = 1
 
     def connect(self) -> None:
         self._connected = True
@@ -75,6 +77,16 @@ class DeltaAdapter(StorageAdapter):
         try:
             if DeltaTable.is_deltatable(self._table_uri, storage_options=self._storage_options):
                 self._table = DeltaTable(self._table_uri, storage_options=self._storage_options)
+                try:
+                    hist = self._table.history(limit=1)
+                    if hist:
+                        meta = hist[0]
+                        if "policy_hash" in meta and meta["policy_hash"] is not None:
+                            self._active_policy_hash = str(meta["policy_hash"])
+                        if "policy_epoch" in meta and meta["policy_epoch"] is not None:
+                            self._active_policy_epoch = int(meta["policy_epoch"])
+                except Exception:
+                    pass
             else:
                 self._table = None
         except Exception:
@@ -136,20 +148,18 @@ class DeltaAdapter(StorageAdapter):
             reader = pa.RecordBatchReader.from_batches(sub_schema, [])
             return wm, reader
 
-        # Pin table to this exact version
+        # Pin table to this exact version and stream batches without O(N) full RAM materialization
         pinned_table = DeltaTable(
             self._table_uri,
             version=int(wm),
             storage_options=self._storage_options,
         )
-        full_table = pinned_table.to_pyarrow_table()
-        sub_cols = (
-            [c for c in columns if c in full_table.column_names]
-            if columns
-            else full_table.column_names
-        )
-        sub_table = full_table.select(sub_cols)
-        reader = pa.RecordBatchReader.from_batches(sub_table.schema, sub_table.to_batches())
+        schema = pa.schema(pinned_table.schema())
+        sub_cols = [c for c in columns if c in schema.names] if columns else list(schema.names)
+        sub_schema = pa.schema([schema.field(c) for c in sub_cols])
+        ds = pinned_table.to_pyarrow_dataset()
+        scanner = ds.scanner(columns=sub_cols if sub_cols else None, batch_size=65536)
+        reader = pa.RecordBatchReader.from_batches(sub_schema, scanner.to_batches())
         return wm, reader
 
     def _ensure_tables_initialized(self) -> None:
@@ -192,6 +202,15 @@ class DeltaAdapter(StorageAdapter):
         if expected_watermark != curr_wm:
             raise CommitConflictError(
                 f"Watermark mismatch: expected {expected_watermark}, current {curr_wm}"
+            )
+        req_hash = metadata.get("policy_hash")
+        if (
+            self._active_policy_hash is not None
+            and req_hash is not None
+            and req_hash != self._active_policy_hash
+        ):
+            raise StalePolicyEpochError(
+                f"Policy hash mismatch: replica '{req_hash}' != active '{self._active_policy_hash}'"
             )
 
         # Check idempotent replay
@@ -336,16 +355,24 @@ class DeltaAdapter(StorageAdapter):
             else [None] * q_tbl.num_rows
         )
 
+        has_vault = "_aegis_raw_vault" in q_tbl.column_names
+        existing_vaults = q_tbl["_aegis_raw_vault"].to_pylist() if has_vault else []
+        new_vaults: list[Optional[str]] = []
+
         for i, rid in enumerate(row_ids):
             if rid in target_ids and states[i] != "RELEASED":
                 new_states.append("RELEASED")
                 new_rel_batches.append(batch_id)
                 new_rel_ats.append(now_dt)
+                if has_vault:
+                    new_vaults.append(None)  # Cryptographically shred vault on release
                 released_count += 1
             else:
                 new_states.append(states[i])
                 new_rel_batches.append(existing_rel_batches[i])
                 new_rel_ats.append(existing_rel_ats[i])
+                if has_vault:
+                    new_vaults.append(existing_vaults[i])
 
         updated_tbl = q_tbl
         updated_tbl = updated_tbl.set_column(
@@ -353,6 +380,12 @@ class DeltaAdapter(StorageAdapter):
             "_aegis_state",
             pa.array(new_states, type=pa.string()),
         )
+        if has_vault:
+            updated_tbl = updated_tbl.set_column(
+                updated_tbl.schema.get_field_index("_aegis_raw_vault"),
+                "_aegis_raw_vault",
+                pa.array(new_vaults, type=pa.string()),
+            )
         if "_aegis_release_batch_id" in updated_tbl.column_names:
             updated_tbl = updated_tbl.set_column(
                 updated_tbl.schema.get_field_index("_aegis_release_batch_id"),
@@ -656,3 +689,102 @@ class DeltaAdapter(StorageAdapter):
                 self._quarantine_uri, storage_options=self._storage_options
             )
         return int(removed)
+
+    def active_policy_metadata(self) -> tuple[Optional[str], int]:
+        self._refresh_tables()
+        return self._active_policy_hash, self._active_policy_epoch
+
+    def set_active_policy_metadata(self, policy_hash: str, epoch: int) -> None:
+        self._active_policy_hash = policy_hash
+        self._active_policy_epoch = int(epoch)
+        if self._table is not None:
+            empty_tbl = pa.Table.from_batches([], schema=self.describe_schema())
+            write_deltalake(
+                self._table_uri,
+                empty_tbl,
+                mode="append",
+                storage_options=self._storage_options,
+                commit_properties=CommitProperties(
+                    custom_metadata={
+                        "_aegis_batch_id": f"__policy_epoch_{epoch}_{policy_hash[:12]}",
+                        "policy_hash": policy_hash,
+                        "policy_epoch": str(int(epoch)),
+                    }
+                ),
+            )
+            self._refresh_tables()
+
+    def replace_protected_table(
+        self,
+        new_table: pa.Table,
+        policy_hash: str,
+        epoch: int,
+        batch_id: str,
+    ) -> str:
+        tbl_to_write = new_table
+        if "_aegis_policy_epoch" not in tbl_to_write.column_names:
+            ep_arr = pa.array([int(epoch)] * tbl_to_write.num_rows, type=pa.int64())
+            tbl_to_write = tbl_to_write.append_column(
+                pa.field("_aegis_policy_epoch", pa.int64(), nullable=True), ep_arr
+            )
+        write_deltalake(
+            self._table_uri,
+            tbl_to_write,
+            mode="overwrite",
+            schema_mode="overwrite",
+            storage_options=self._storage_options,
+            commit_properties=CommitProperties(
+                custom_metadata={
+                    "_aegis_batch_id": batch_id,
+                    "policy_hash": policy_hash,
+                    "policy_epoch": str(int(epoch)),
+                    "migration": "true",
+                }
+            ),
+        )
+        self._active_policy_hash = policy_hash
+        self._active_policy_epoch = int(epoch)
+        self._schema = tbl_to_write.schema
+        self._refresh_tables()
+        return self.current_watermark()
+
+    def update_quarantine_rows(
+        self,
+        updated_batch: pa.RecordBatch,
+        new_policy_hash: str,
+        batch_id: str,
+    ) -> int:
+        if updated_batch.num_rows == 0:
+            return 0
+        self._refresh_tables()
+        if self._quarantine_table is None:
+            return 0
+        q_tbl = self._quarantine_table.to_pyarrow_table()
+        if q_tbl.num_rows == 0 or "_aegis_row_id" not in q_tbl.column_names:
+            return 0
+        target_ids = {str(r) for r in updated_batch["_aegis_row_id"].to_pylist()}
+        keep_mask = pa.array([str(r) not in target_ids for r in q_tbl["_aegis_row_id"].to_pylist()])
+        kept_tbl = q_tbl.filter(keep_mask)
+        upd_tbl = self._format_quarantine_table(updated_batch)
+        if kept_tbl.num_rows > 0:
+            merged_tbl = pa.concat_tables([kept_tbl, upd_tbl], promote_options="default")
+        else:
+            merged_tbl = upd_tbl
+        write_deltalake(
+            self._quarantine_uri,
+            merged_tbl,
+            mode="overwrite",
+            schema_mode="overwrite",
+            storage_options=self._storage_options,
+            commit_properties=CommitProperties(
+                custom_metadata={
+                    "_aegis_batch_id": batch_id,
+                    "policy_hash": new_policy_hash,
+                    "action": "update_quarantine",
+                }
+            ),
+        )
+        self._quarantine_table = DeltaTable(
+            self._quarantine_uri, storage_options=self._storage_options
+        )
+        return int(updated_batch.num_rows)

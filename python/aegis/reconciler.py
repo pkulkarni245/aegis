@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 import pyarrow as pa
 
 from aegis.adapters.base import AUDIT_COLUMNS, QuarantineFilter
-from aegis.exceptions import CommitConflictError
+from aegis.exceptions import CommitConflictError, StalePolicyEpochError
 from aegis.models import AdmissionResult, BatchVerdict
 
 if TYPE_CHECKING:
@@ -137,10 +137,15 @@ class Reconciler:
         flt = QuarantineFilter(
             policy_hash=self.gate.engine.policy_hash(),
             state="QUARANTINED",
-            reason="BELOW_K",
+            reason=None,
             class_ids=[class_id],
         )
         q_tbl = self.gate.adapter.read_quarantined(flt)
+        if q_tbl.num_rows > 0 and "_aegis_reason" in q_tbl.column_names:
+            import pyarrow.compute as pc
+
+            mask = pc.is_in(q_tbl["_aegis_reason"], value_set=pa.array(["BELOW_K", "BELOW_L"]))
+            q_tbl = q_tbl.filter(mask)
         if q_tbl.num_rows == 0:
             return None
 
@@ -188,10 +193,18 @@ class Reconciler:
                         None,
                         rel_batch_id,
                         expected_watermark=expected_watermark,
-                        metadata={"release_class_id": class_id, "release": "true"},
+                        metadata={
+                            "release_class_id": class_id,
+                            "release": "true",
+                            "policy_hash": self.gate.engine.policy_hash(),
+                            "policy_epoch": str(self.gate.policy.raw.get("epoch", 1)),
+                        },
                         released_row_ids=released_row_ids,
                     )
                     break
+                except StalePolicyEpochError:
+                    self.gate.reload_policy()
+                    return None
                 except CommitConflictError:
                     if attempt == 3:
                         logger.warning(

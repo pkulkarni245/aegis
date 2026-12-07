@@ -16,6 +16,7 @@ from typing import Any, Mapping, Optional, Sequence
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from aegis.exceptions import ConfigurationError
 from aegis.ledger.entry import (
     LedgerEntry,
     canonical_json_bytes,
@@ -40,15 +41,18 @@ class AuditLedger:
     ) -> None:
         self.ledger_path = Path(ledger_path)
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ledger_existed = self.ledger_path.exists()
 
         # Initialize or load signing key
+        default_key_file = self.ledger_path.parent / "ledger_signing_key.pem"
+        effective_priv_path = private_key_path or default_key_file
         if private_key is not None:
             self._private_key = private_key
         elif os.environ.get("AEGIS_LEDGER_SIGNING_KEY"):
             key_raw = base64.b64decode(os.environ["AEGIS_LEDGER_SIGNING_KEY"].strip())
             self._private_key = ed25519.Ed25519PrivateKey.from_private_bytes(key_raw)
-        elif private_key_path is not None and private_key_path.exists():
-            with open(private_key_path, "rb") as f:
+        elif effective_priv_path.exists():
+            with open(effective_priv_path, "rb") as f:
                 loaded_key = serialization.load_pem_private_key(f.read(), password=None)
                 if not isinstance(loaded_key, ed25519.Ed25519PrivateKey):
                     raise ValueError("Loaded key is not an Ed25519 private key")
@@ -56,7 +60,7 @@ class AuditLedger:
         else:
             # Generate a new key and persist to private_key_path or default in ledger directory
             self._private_key = ed25519.Ed25519PrivateKey.generate()
-            key_file = private_key_path or (self.ledger_path.parent / "ledger_signing_key.pem")
+            key_file = effective_priv_path
             flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
             fd = os.open(key_file, flags, 0o600)
             with open(fd, "wb") as f:
@@ -69,14 +73,38 @@ class AuditLedger:
                 )
 
         self._public_key = self._private_key.public_key()
-        pub_file = public_key_path or (self.ledger_path.parent / "ledger_public_key.pem")
-        with open(pub_file, "wb") as f:
-            f.write(
-                self._public_key.public_bytes(
-                    encoding=serialization.Encoding.PEM,
-                    format=serialization.PublicFormat.SubjectPublicKeyInfo,
-                )
+        pub_bytes = self._public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        pin_b64 = os.environ.get("AEGIS_LEDGER_PUBLIC_KEY_PIN")
+        if pin_b64:
+            actual_raw = self._public_key.public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
             )
+            if base64.b64encode(actual_raw).decode("ascii") != pin_b64.strip():
+                raise ConfigurationError(
+                    "Ledger signing key does not match AEGIS_LEDGER_PUBLIC_KEY_PIN"
+                )
+
+        default_pub_file = self.ledger_path.parent / "ledger_public_key.pem"
+        pub_file = public_key_path or default_pub_file
+        if pub_file.exists():
+            existing_pub = pub_file.read_bytes()
+            if existing_pub != pub_bytes:
+                if public_key_path is None and not ledger_existed and private_key is not None:
+                    # Distinct ledger file in same directory initialized with explicit keypair
+                    pub_file = self.ledger_path.with_name(f"{self.ledger_path.stem}_public_key.pem")
+                    with open(pub_file, "wb") as f:
+                        f.write(pub_bytes)
+                else:
+                    raise ConfigurationError(
+                        f"Ledger signing key mismatch against pinned public key at {pub_file}"
+                    )
+        else:
+            with open(pub_file, "wb") as f:
+                f.write(pub_bytes)
 
         # Read last entry to determine next sequence and previous hash
         self.last_sequence = 0
@@ -112,6 +140,8 @@ class AuditLedger:
         details: Optional[Mapping[str, Any]] = None,
     ) -> LedgerEntry:
         """Sign and append a new entry to the immutable ledger."""
+        if self.ledger_path.exists():
+            self._init_chain_state()
         seq = self.last_sequence + 1
         ts = datetime.datetime.now(datetime.timezone.utc).isoformat()
         prev_hash = self.last_hash

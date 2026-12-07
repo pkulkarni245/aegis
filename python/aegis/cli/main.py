@@ -15,6 +15,8 @@ from aegis.cli.commands import (
     cmd_inspect,
     cmd_ledger_verify,
     cmd_monitor,
+    cmd_policy_check_transition,
+    cmd_policy_migrate,
     cmd_policy_validate,
     cmd_profile,
     cmd_proxy_serve,
@@ -109,6 +111,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_policy_val.add_argument("file", help="Path to policy file (JSON or YAML)")
     p_policy_val.set_defaults(func=cmd_policy_validate)
 
+    p_policy_check = policy_sub.add_parser(
+        "check-transition",
+        parents=[parent],
+        help="Classify transition between two policies",
+    )
+    p_policy_check.add_argument("--old", required=True, help="Path to old policy file")
+    p_policy_check.add_argument("--new", required=True, help="Path to new policy file")
+    p_policy_check.set_defaults(func=cmd_policy_check_transition)
+
+    p_policy_migrate = policy_sub.add_parser(
+        "migrate",
+        parents=[parent],
+        help="Execute dual-mode policy migration (coarsening rewrite or epoch cutover)",
+    )
+    p_policy_migrate.add_argument(
+        "--from", dest="from_policy", required=True, help="Path to current policy file"
+    )
+    p_policy_migrate.add_argument(
+        "--to", dest="to_policy", required=True, help="Path to target policy file"
+    )
+    p_policy_migrate.add_argument(
+        "--state-dir", default="./state", help="Directory containing gate state"
+    )
+    p_policy_migrate.add_argument(
+        "--allow-cross-epoch-entity-link",
+        action="store_true",
+        help="Skip automatic epoch-scoped entity pseudonym re-keying on BOUNDARY_SHIFT",
+    )
+    p_policy_migrate.set_defaults(func=cmd_policy_migrate)
+
     # 4. audit
     p_audit = subparsers.add_parser(
         "audit",
@@ -162,6 +194,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument("--policy", required=True, help="Path to Aegis policy file")
     p_inspect.add_argument("--limit", type=int, default=20, help="Maximum rows to inspect")
     p_inspect.add_argument("--out", help="Output file to save inspected rows (mode 0600)")
+    p_inspect.add_argument(
+        "--aggregates",
+        action="store_true",
+        help="Return strictly k-suppressed quarantine & dwell-time telemetry (no row values)",
+    )
+    p_inspect.add_argument("--state-dir", default="./state", help="Directory containing gate state")
     p_inspect.add_argument("--authorized", action="store_true", help="Authorize inspection session")
     p_inspect.add_argument("--auth", help="Authorization token")
     p_inspect.add_argument("--auth-token", help="Authorization token")
@@ -386,7 +424,21 @@ def format_text_output(cmd_name: str, result: dict[str, Any]) -> str:
         return f"Error: {result['error']}"
 
     if cmd_name == "policy":
-        if result.get("valid"):
+        if "transition" in result and "per_qi" in result:
+            lines.append(f"Policy Transition: {result.get('transition')}")
+            lines.append(f"  Requires Epoch Cutover: {result.get('requires_epoch_cutover')}")
+            lines.append(f"  Summary:                {result.get('summary')}")
+        elif "transition" in result and "to_epoch" in result:
+            lines.append(f"Policy Migration Complete ({result.get('transition')}):")
+            lines.append(f"  From Hash:              {result.get('from_policy_hash')}")
+            lines.append(f"  To Hash:                {result.get('to_policy_hash')}")
+            lines.append(
+                f"  Epoch:                  {result.get('from_epoch')} -> {result.get('to_epoch')}"
+            )
+            lines.append(f"  Migrated Protected:     {result.get('migrated_protected_rows')}")
+            lines.append(f"  Released Quarantine:    {result.get('released_from_quarantine')}")
+            lines.append(f"  Remaining Quarantine:   {result.get('remaining_quarantined')}")
+        elif result.get("valid"):
             lines.append("Policy is valid.")
             lines.append(f"  Version:          {result.get('policy_version')}")
             lines.append(f"  Policy Hash:      {result.get('policy_hash')}")
@@ -469,10 +521,21 @@ def format_text_output(cmd_name: str, result: dict[str, Any]) -> str:
         lines.append(f"  Trie Memory:      {result.get('trie_memory_bytes', 0) / 1024:.1f} KB")
 
     elif cmd_name == "inspect":
-        lines.append(f"Quarantine Inspection for table '{result.get('table')}':")
-        lines.append(f"  Rows Returned: {result.get('count')} (limit {result.get('limit')})")
-        for idx, row in enumerate(result.get("rows", [])):
-            lines.append(f"  Row {idx + 1}: {row}")
+        if result.get("k_suppressed"):
+            lines.append(f"Quarantine Aggregates (k-suppressed) for table '{result.get('table')}':")
+            lines.append(f"  Policy Epoch:            {result.get('policy_epoch')}")
+            lines.append(f"  Total Admitted Rows:     {result.get('total_admitted_rows')}")
+            lines.append(f"  Total Quarantined Open:  {result.get('total_quarantined_open')}")
+            lines.append(
+                f"  Oldest Quarantine (s):   {result.get('oldest_quarantine_age_seconds')}"
+            )
+            lines.append(f"  Dwell Histogram:         {result.get('dwell_histogram')}")
+            lines.append(f"  Near-k Deficit:          {result.get('near_k_deficit_histogram')}")
+        else:
+            lines.append(f"Quarantine Inspection for table '{result.get('table')}':")
+            lines.append(f"  Rows Returned: {result.get('count')} (limit {result.get('limit')})")
+            for idx, row in enumerate(result.get("rows", [])):
+                lines.append(f"  Row {idx + 1}: {row}")
 
     elif cmd_name == "snapshot":
         lines.append(f"Snapshot Integrity: {result.get('integrity')}")

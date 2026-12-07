@@ -491,7 +491,9 @@ def test_commit_metadata_read_back(tmp_path: Path) -> None:
         meta = adapter.get_commit_metadata("test_metadata_batch")
         assert meta["batch_id"] == "test_metadata_batch"
         assert meta["policy_hash"] == policy.policy_hash
-        assert meta["aegis_version"] == "0.1.0"
+        import aegis
+
+        assert meta["aegis_version"] == aegis.__version__
 
 
 def test_verdict_visibility_and_no_pii_in_logs(

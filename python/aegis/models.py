@@ -41,6 +41,7 @@ class ReasonCode(str, Enum):
     DEGRADED_MODE = "DEGRADED_MODE"
     INDEX_INCONSISTENCY = "INDEX_INCONSISTENCY"
     ENGINE_FAULT = "ENGINE_FAULT"
+    BELOW_L = "BELOW_L"
 
 
 class ArrowStringSequence(Sequence[str]):

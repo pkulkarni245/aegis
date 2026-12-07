@@ -16,7 +16,7 @@ from typing import Any
 import duckdb
 import pyarrow as pa
 
-from aegis._core import Engine
+from aegis._core import Engine, check_policy_transition
 from aegis.cli.utils import (
     adapter_from_policy,
     is_authorized,
@@ -25,7 +25,7 @@ from aegis.cli.utils import (
 )
 from aegis.exceptions import PolicyValidationError
 from aegis.gate import AegisGate
-from aegis.keys import load_audit_key, load_spool_key
+from aegis.keys import load_audit_key, load_spool_key, load_vault_keyring
 from aegis.policy import Policy
 from aegis.profiler import profile
 from aegis.profiler.classify import ColumnClassification, arrow_to_aegis_type
@@ -124,6 +124,36 @@ def cmd_policy_validate(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
             "valid": False,
             "errors": e.errors,
         }
+
+
+def cmd_policy_check_transition(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Classify policy transition (IDENTICAL | PURE_COARSENING | BOUNDARY_SHIFT)."""
+    old_pol = Policy.load(args.old)
+    new_pol = Policy.load(args.new)
+    report = check_policy_transition(old_pol.json_str, new_pol.json_str)
+    return 0, dict(report)
+
+
+def cmd_policy_migrate(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Execute dual-mode policy migration (coarsening rewrite or epoch cutover)."""
+    old_pol = Policy.load(args.from_policy)
+    new_pol = Policy.load(args.to_policy)
+    adapter = adapter_from_policy(old_pol)
+    state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+    keyring = load_vault_keyring()
+    gate = AegisGate(policy=old_pol, adapter=adapter, state_dir=state_dir)
+    gate.open()
+    try:
+        res = gate.migrate_policy(
+            new_pol,
+            keyring=keyring or None,
+            allow_cross_epoch_entity_link=bool(
+                getattr(args, "allow_cross_epoch_entity_link", False)
+            ),
+        )
+        return 0, res
+    finally:
+        gate.close()
 
 
 def cmd_audit(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
@@ -419,6 +449,19 @@ def cmd_inspect(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
     policy = Policy.load(args.policy)
     adapter = adapter_from_policy(policy)
+
+    if getattr(args, "aggregates", False):
+        state_dir = Path(getattr(args, "state_dir", "./state") or "./state")
+        gate = AegisGate(policy=policy, adapter=adapter, state_dir=state_dir)
+        gate.open()
+        try:
+            agg = gate.inspect_aggregates()
+            if getattr(args, "out", None):
+                write_file_mode_0600(Path(args.out), json.dumps(agg, indent=2))
+            return 0, agg
+        finally:
+            gate.close()
+
     adapter.connect()
 
     try:
