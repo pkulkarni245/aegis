@@ -50,3 +50,19 @@ DEK = HKDF-SHA256(
 
 - **Shred-on-Release:** When `Reconciler` or `migrate_policy()` promotes quarantined rows to the protected table, `_aegis_raw_vault` is set to `NULL` (`None`) atomically in the storage adapter transaction across `MemoryAdapter`, `DuckDBAdapter`, and `DeltaAdapter`.
 - **Snapshot & Lakehouse Immunity:** Passing expired `revoked_windows` to `decrypt_quarantine_vault` or rotating out a window DEK renders old historical lakehouse files (Parquet/Delta time-travel snapshots prior to `VACUUM`) cryptographically undecryptable.
+
+## 4. Cloud KMS & HashiCorp Vault Envelope Key Wrapping
+
+Production deployments can store KMS-wrapped envelope URIs in `AEGIS_VAULT_KEY`, `AEGIS_VAULT_KEYRING`, `AEGIS_SPOOL_KEY`, or `AEGIS_AUDIT_KEY` instead of raw base64/hex key material:
+
+```text
+<scheme>:v1:<key_id>:<base64_ciphertext>
+```
+
+| Provider Class (`aegis.kms`) | Scheme | Optional Extra | Env Config |
+| :--- | :--- | :--- | :--- |
+| `AwsKmsEnvelopeProvider` | `awskms` | `aegis[aws]` | `AEGIS_KMS_PROVIDER=aws`, `AEGIS_AWS_KMS_KEY_ID` |
+| `GcpKmsEnvelopeProvider` | `gcpkms` | `aegis[gcp]` | `AEGIS_KMS_PROVIDER=gcp`, `AEGIS_GCP_KMS_KEY_NAME` |
+| `HashiCorpVaultTransitProvider` | `hcvault` | *(stdlib only)* | `AEGIS_KMS_PROVIDER=vault`, `AEGIS_VAULT_ADDR`, `AEGIS_VAULT_TRANSIT_KEY`, `AEGIS_VAULT_TOKEN` |
+
+All three providers bind `key_id` as authenticated encryption context (`EncryptionContext` / AAD / Transit `context`), so transplanting a wrapped ciphertext across key IDs fails decryption deterministically.

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from aegis.exceptions import ConfigurationError
+from aegis.kms import EnvelopeKeyProvider, resolve_key_material
 
 
 def decode_key(key_str: str, name: str) -> bytes:
@@ -47,10 +48,12 @@ def decode_key(key_str: str, name: str) -> bytes:
 def load_spool_key(
     explicit_key: Optional[bytes] = None,
     explicit_key_id: Optional[str] = None,
+    *,
+    kms_provider: Optional[EnvelopeKeyProvider] = None,
 ) -> tuple[Optional[bytes], str]:
     """Load the emergency spool key and key ID.
 
-    Per LLR-SPL-002: Key is 32 bytes from AEGIS_SPOOL_KEY (base64 or hex),
+    Per LLR-SPL-002: Key is 32 bytes from AEGIS_SPOOL_KEY (base64, hex, or KMS envelope URI),
     id from AEGIS_SPOOL_KEY_ID (defaults to 'default').
     """
     key_id = explicit_key_id or os.environ.get("AEGIS_SPOOL_KEY_ID", "default")
@@ -63,7 +66,9 @@ def load_spool_key(
 
     env_val = os.environ.get("AEGIS_SPOOL_KEY")
     if env_val:
-        key = decode_key(env_val, "AEGIS_SPOOL_KEY")
+        key = resolve_key_material(
+            env_val, "AEGIS_SPOOL_KEY", key_id=key_id, kms_provider=kms_provider
+        )
         return key, key_id
 
     return None, key_id
@@ -72,6 +77,8 @@ def load_spool_key(
 def load_audit_key(
     explicit_key: Optional[bytes] = None,
     explicit_key_id: Optional[str] = None,
+    *,
+    kms_provider: Optional[EnvelopeKeyProvider] = None,
 ) -> tuple[Optional[bytes], str]:
     """Load the audit HMAC key and key ID.
 
@@ -88,7 +95,9 @@ def load_audit_key(
 
     env_val = os.environ.get("AEGIS_AUDIT_KEY")
     if env_val:
-        key = decode_key(env_val, "AEGIS_AUDIT_KEY")
+        key = resolve_key_material(
+            env_val, "AEGIS_AUDIT_KEY", key_id=key_id, kms_provider=kms_provider
+        )
         return key, key_id
 
     return None, key_id
@@ -131,6 +140,8 @@ def load_or_create_persistent_audit_key(
 def load_vault_key(
     explicit_key: Optional[bytes] = None,
     explicit_key_id: Optional[str] = None,
+    *,
+    kms_provider: Optional[EnvelopeKeyProvider] = None,
 ) -> tuple[Optional[bytes], str]:
     """Load the encrypted raw-QI vault key and key ID from AEGIS_VAULT_KEY / AEGIS_VAULT_KEY_ID."""
     key_id = explicit_key_id or os.environ.get("AEGIS_VAULT_KEY_ID", "default")
@@ -143,7 +154,9 @@ def load_vault_key(
 
     env_val = os.environ.get("AEGIS_VAULT_KEY")
     if env_val:
-        key = decode_key(env_val, "AEGIS_VAULT_KEY")
+        key = resolve_key_material(
+            env_val, "AEGIS_VAULT_KEY", key_id=key_id, kms_provider=kms_provider
+        )
         return key, key_id
 
     return None, key_id
@@ -152,6 +165,8 @@ def load_vault_key(
 def load_vault_keyring(
     explicit_key: Optional[bytes] = None,
     explicit_key_id: Optional[str] = None,
+    *,
+    kms_provider: Optional[EnvelopeKeyProvider] = None,
 ) -> dict[str, bytes]:
     """Load full vault keyring supporting rotated key IDs via AEGIS_VAULT_KEYRING JSON."""
     ring: dict[str, bytes] = {}
@@ -164,9 +179,14 @@ def load_vault_keyring(
         if not isinstance(parsed, dict):
             raise ConfigurationError("AEGIS_VAULT_KEYRING must be a JSON object mapping kid -> key")
         for kid, kval in parsed.items():
-            ring[str(kid)] = decode_key(str(kval), f"AEGIS_VAULT_KEYRING[{kid}]")
+            ring[str(kid)] = resolve_key_material(
+                str(kval),
+                f"AEGIS_VAULT_KEYRING[{kid}]",
+                key_id=str(kid),
+                kms_provider=kms_provider,
+            )
 
-    primary, primary_id = load_vault_key(explicit_key, explicit_key_id)
+    primary, primary_id = load_vault_key(explicit_key, explicit_key_id, kms_provider=kms_provider)
     if primary is not None:
         ring[primary_id] = primary
     return ring

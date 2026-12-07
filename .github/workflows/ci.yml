@@ -8,8 +8,6 @@ on:
       - 'demo/**'
       - 'paper/**'
       - 'research_prototype/**'
-      - 'docs/**'
-      - '*.md'
       - '*.pdf'
   pull_request:
     branches: [ main ]
@@ -18,8 +16,6 @@ on:
       - 'demo/**'
       - 'paper/**'
       - 'research_prototype/**'
-      - 'docs/**'
-      - '*.md'
       - '*.pdf'
   workflow_dispatch:
 
@@ -74,3 +70,16 @@ jobs:
 
       - name: Run DuckDB streaming gate example
         run: python examples/duckdb_streaming_gate.py
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build documentation strictly
+        run: |
+          python -m pip install --upgrade pip
+          pip install mkdocs-material
+          mkdocs build --strict
