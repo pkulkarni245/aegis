@@ -48,6 +48,21 @@ def adapter_from_policy(policy: Policy, **overrides: Any) -> StorageAdapter:
         schema = overrides.get("schema") or table_conf.get("schema", "main")
         return DuckDBAdapter(database=str(db_path), table=str(table), schema=str(schema))
 
+    elif adapter_name == "delta":
+        from aegis.adapters.delta import DeltaAdapter
+
+        uri = overrides.get("uri") or table_conf.get("uri") or table_conf.get("name", "delta_table")
+        return DeltaAdapter(table_uri=str(uri))
+
+    elif adapter_name == "iceberg":
+        from aegis.adapters.iceberg import IcebergAdapter
+
+        warehouse = overrides.get("uri") or table_conf.get("uri") or "./iceberg_warehouse"
+        schema_ns = overrides.get("schema") or table_conf.get("schema", "default")
+        table = overrides.get("table") or table_conf.get("name", "data")
+        ident = table if "." in str(table) else f"{schema_ns}.{table}"
+        return IcebergAdapter(ident, warehouse_path=str(warehouse))
+
     elif adapter_name == "memory":
         from aegis.adapters.memory import MemoryAdapter
 

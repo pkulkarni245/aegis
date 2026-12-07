@@ -92,7 +92,7 @@ class AwsKmsEnvelopeProvider:
             import boto3
         except ImportError as exc:
             raise ConfigurationError(
-                "boto3 is required for AwsKmsEnvelopeProvider; install aegis[aws]"
+                "boto3 is required for AwsKmsEnvelopeProvider; install aegis-gate[aws]"
             ) from exc
         kwargs: dict[str, Any] = {}
         if self.region_name:
@@ -149,7 +149,7 @@ class GcpKmsEnvelopeProvider:
             from google.cloud import kms
         except ImportError as exc:
             raise ConfigurationError(
-                "google-cloud-kms is required for GcpKmsEnvelopeProvider; install aegis[gcp]"
+                "google-cloud-kms is required for GcpKmsEnvelopeProvider; install aegis-gate[gcp]"
             ) from exc
         self._client = kms.KeyManagementServiceClient()
         return self._client

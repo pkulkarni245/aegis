@@ -61,8 +61,8 @@ Production deployments can store KMS-wrapped envelope URIs in `AEGIS_VAULT_KEY`,
 
 | Provider Class (`aegis.kms`) | Scheme | Optional Extra | Env Config |
 | :--- | :--- | :--- | :--- |
-| `AwsKmsEnvelopeProvider` | `awskms` | `aegis[aws]` | `AEGIS_KMS_PROVIDER=aws`, `AEGIS_AWS_KMS_KEY_ID` |
-| `GcpKmsEnvelopeProvider` | `gcpkms` | `aegis[gcp]` | `AEGIS_KMS_PROVIDER=gcp`, `AEGIS_GCP_KMS_KEY_NAME` |
+| `AwsKmsEnvelopeProvider` | `awskms` | `aegis-gate[aws]` | `AEGIS_KMS_PROVIDER=aws`, `AEGIS_AWS_KMS_KEY_ID` |
+| `GcpKmsEnvelopeProvider` | `gcpkms` | `aegis-gate[gcp]` | `AEGIS_KMS_PROVIDER=gcp`, `AEGIS_GCP_KMS_KEY_NAME` |
 | `HashiCorpVaultTransitProvider` | `hcvault` | *(stdlib only)* | `AEGIS_KMS_PROVIDER=vault`, `AEGIS_VAULT_ADDR`, `AEGIS_VAULT_TRANSIT_KEY`, `AEGIS_VAULT_TOKEN` |
 
 All three providers bind `key_id` as authenticated encryption context (`EncryptionContext` / AAD / Transit `context`), so transplanting a wrapped ciphertext across key IDs fails decryption deterministically.
