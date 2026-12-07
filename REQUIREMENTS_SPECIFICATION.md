@@ -1,7 +1,7 @@
 # Project Aegis: System Requirements Specification
 **Document Version:** 2.3.0  
 **Classification:** Engineering Design & Implementation Specification  
-**Target Repository:** `/home/pavan/aegis`  
+**Target Repository:** `aegis`  
 **Distribution:** Internal Engineering / Prototype Implementation  
 
 ---

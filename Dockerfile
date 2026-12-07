@@ -36,13 +36,18 @@ COPY --from=builder /build/dist/*.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl prometheus_client \
  && rm -rf /tmp/*.whl
 
-# Create state directory
-RUN mkdir -p /var/lib/aegis/state /etc/aegis
+# Create non-root user and state directories
+RUN groupadd --system aegis \
+ && useradd --system --gid aegis --no-create-home --shell /usr/sbin/nologin aegis \
+ && mkdir -p /var/lib/aegis/state /etc/aegis \
+ && chown -R aegis:aegis /var/lib/aegis /etc/aegis /app
 
 # Expose ports:
 # 8181 - Iceberg REST Catalog Proxy Gateway
 # 9102 - Aegis Prometheus Metrics Exporter
 EXPOSE 8181 9102
+
+USER aegis
 
 ENTRYPOINT ["aegis"]
 CMD ["--help"]

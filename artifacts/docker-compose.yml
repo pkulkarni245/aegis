@@ -21,13 +21,13 @@ services:
       - "--port"
       - "8181"
     ports:
-      - "8181:8181"
+      - "127.0.0.1:8181:8181"
     volumes:
       - ./docker/policy.json:/etc/aegis/policy.json:ro
       - aegis-data:/var/lib/aegis/state
     environment:
-      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
-      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+      - "AEGIS_SPOOL_KEY=${AEGIS_SPOOL_KEY:?set 64-hex-char spool key}"
+      - "AEGIS_AUDIT_KEY=${AEGIS_AUDIT_KEY:?set 64-hex-char audit key}"
     depends_on:
       - iceberg-upstream
     restart: unless-stopped
@@ -50,13 +50,13 @@ services:
       - "--export-metrics-port"
       - "9102"
     ports:
-      - "9102:9102"
+      - "127.0.0.1:9102:9102"
     volumes:
       - ./docker/policy.json:/etc/aegis/policy.json:ro
       - aegis-data:/var/lib/aegis/state
     environment:
-      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
-      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+      - "AEGIS_SPOOL_KEY=${AEGIS_SPOOL_KEY:?set 64-hex-char spool key}"
+      - "AEGIS_AUDIT_KEY=${AEGIS_AUDIT_KEY:?set 64-hex-char audit key}"
     restart: unless-stopped
 
   # 3. Background Quarantine Reconciler Daemon
@@ -79,8 +79,8 @@ services:
       - ./docker/policy.json:/etc/aegis/policy.json:ro
       - aegis-data:/var/lib/aegis/state
     environment:
-      - AEGIS_SPOOL_KEY=0202020202020202020202020202020202020202020202020202020202020202
-      - AEGIS_AUDIT_KEY=0101010101010101010101010101010101010101010101010101010101010101
+      - "AEGIS_SPOOL_KEY=${AEGIS_SPOOL_KEY:?set 64-hex-char spool key}"
+      - "AEGIS_AUDIT_KEY=${AEGIS_AUDIT_KEY:?set 64-hex-char audit key}"
     restart: unless-stopped
 
   # 4. Mock Upstream REST Catalog Server
@@ -89,7 +89,7 @@ services:
     container_name: iceberg-upstream
     command: python -m http.server 8181
     ports:
-      - "8182:8181"
+      - "127.0.0.1:8182:8181"
     restart: unless-stopped
 
   # 5. Prometheus Scraper Dashboard Exporter
@@ -97,7 +97,7 @@ services:
     image: prom/prometheus:v2.45.0
     container_name: prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     depends_on:
