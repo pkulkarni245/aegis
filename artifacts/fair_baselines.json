@@ -1,0 +1,42 @@
+{
+  "machine": {
+    "cpu": "x86_64",
+    "cores": 2,
+    "python": "3.11.2",
+    "duckdb": "1.5.6"
+  },
+  "history_rows": 2371699,
+  "history_parquet_mb": 7.42,
+  "batch_size": 1000,
+  "k": 5,
+  "distinct_classes": 558450,
+  "aegis_build_seconds": 2.747,
+  "aegis_trie_memory_bytes": 19548740,
+  "python_dict_memory_bytes": 74598592,
+  "latency": {
+    "full_scan_per_commit": {
+      "p50_ms": 272.336,
+      "p99_ms": 330.948,
+      "n": 20
+    },
+    "duckdb_count_table": {
+      "p50_ms": 8.431,
+      "p99_ms": 28.53,
+      "n": 200
+    },
+    "python_dict_count_table": {
+      "p50_ms": 0.697,
+      "p99_ms": 1.28,
+      "n": 200
+    },
+    "aegis_engine": {
+      "p50_ms": 3.021,
+      "p99_ms": 4.553,
+      "n": 200
+    }
+  },
+  "aegis_exactness": {
+    "rows_checked": 592000,
+    "mismatches": 0
+  }
+}
