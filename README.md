@@ -24,10 +24,10 @@ Detailed technical architecture is documented in [docs/architecture.md](docs/arc
 
 ```bash
 # Install prebuilt wheel from PyPI (imports as `import aegis`, CLI is `aegis`)
-pip install aegis-gate
+pip install aegis-privacy-gate
 
 # Optional extras: Cloud KMS envelope providers & native Apache Iceberg
-pip install "aegis-gate[aws,gcp,iceberg]"
+pip install "aegis-privacy-gate[aws,gcp,iceberg]"
 ```
 
 Or build from source (requires Rust 1.75+ and Python 3.10+):

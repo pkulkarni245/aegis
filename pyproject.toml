@@ -3,8 +3,8 @@ requires = ["maturin>=1.5,<2.0"]
 build-backend = "maturin"
 
 [project]
-name = "aegis-gate"
-version = "0.3.0"
+name = "aegis-privacy-gate"
+version = "0.3.1"
 description = "Aegis: Real-time k-anonymity gate preventing privacy drift"
 readme = "README.md"
 license = { text = "MIT" }

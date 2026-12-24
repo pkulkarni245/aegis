@@ -109,7 +109,7 @@ class IcebergAdapter(StorageAdapter):
             from pyiceberg.catalog import load_catalog
         except ImportError as exc:
             raise ConfigurationError(
-                "pyiceberg is required for IcebergAdapter; install aegis-gate[iceberg]"
+                "pyiceberg is required for IcebergAdapter; install aegis-privacy-gate[iceberg]"
             ) from exc
         self._warehouse_path.mkdir(parents=True, exist_ok=True)
         props: dict[str, Any] = {

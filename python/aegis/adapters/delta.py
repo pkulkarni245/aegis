@@ -78,7 +78,7 @@ class DeltaAdapter(StorageAdapter):
             if DeltaTable.is_deltatable(self._table_uri, storage_options=self._storage_options):
                 self._table = DeltaTable(self._table_uri, storage_options=self._storage_options)
                 try:
-                    hist = self._table.history(limit=1)
+                    hist = list(self._table.history(limit=1))
                     if hist:
                         meta = hist[0]
                         if "policy_hash" in meta and meta["policy_hash"] is not None:
